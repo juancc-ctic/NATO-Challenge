@@ -373,7 +373,7 @@ Las variantes de score, confirmación y bearings que se probaron y descartaron e
 
 ### Postfiltro
 
-Está en `src/postfilter.py` y se configura en el grupo top-level `postfilter:` de `config.yaml`. Se aplica después del remuestreo y después de descartar los `tentative`, sobre la rejilla de salida. `postfilter.methods` es una lista ordenada y sus pasos no son excluyentes: se pueden combinar, por ejemplo `[fill_gaps, moving_average, plausibility, tube_merge, stitch_fragments, altitude]`. En el baseline está activo `[tube_merge, stitch_fragments, altitude]`. Pasos disponibles:
+Está en `src/postfilter.py` y se configura en el grupo top-level `postfilter:` de `config.yaml`. Se aplica después del remuestreo y después de descartar los `tentative`, sobre la rejilla de salida. `postfilter.methods` es una lista ordenada y sus pasos no son excluyentes: se pueden combinar, por ejemplo `[fill_gaps, moving_average, plausibility, tube_merge, stitch_fragments, altitude, track_classifier]`. En el baseline está activo `[tube_merge, stitch_fragments, altitude, track_classifier]`. Pasos disponibles:
 
 - `fill_gaps`: reindexa cada track en la rejilla y interpola linealmente huecos de hasta `max_gap_ms`; la covarianza se arrastra.
 - `moving_average`: suaviza `n,e,u` con media móvil centrada de ventana `smooth_window`:
@@ -387,6 +387,7 @@ Está en `src/postfilter.py` y se configura en el grupo top-level `postfilter:` 
 - `tube_merge`: fusiona tracks que caen dentro del tubo de otro. Para cada par con solape temporal ≥ `min_time_overlap_s`, aproxima el tubo por esferas de radio `radius_m` en los puntos de la rejilla y calcula la fracción del track corto que queda dentro del otro. Si supera `min_overlap_ratio`, se consideran el mismo y se conserva uno según `keep` (`longest`, `hits` o `lower_sigma`).
 - `stitch_fragments`: une fragmentos **secuenciales** del mismo objeto. Si un track termina y otro empieza después con un hueco ≤ `max_gap_s`, un salto ≤ `max_jump_m`, una velocidad media implícita ≤ `max_mean_speed_mps` y la misma clase/serial, reetiqueta el fragmento nuevo con el ID del fragmento más antiguo. No interpola posiciones ni rellena el hueco.
 - `altitude`: descarta el track completo si su altitud mediana supera `max_median_alt_m` o su altitud máxima supera `max_abs_alt_m`. El GT está en 3–123 m; 500 m elimina tracks falsos con saltos verticales sin tocar los reales.
+- `track_classifier`: puntúa cada track como real/falso con una regresión logística sobre features agregadas (hits, misses, edad, duración, estado, clase, altitud, velocidad, covarianza y huecos) y elimina los de probabilidad baja. No asigna clase ni identidad: mantiene el `track_id` anónimo.
 
 ![tube_merge: tubo 3D y decisión de conservar o eliminar cada track](assets/tube_merge.png)
 
@@ -395,6 +396,14 @@ Está en `src/postfilter.py` y se configura en el grupo top-level `postfilter:` 
 ![stitch_fragments sobre tracks reales: 4 fragmentos con 4 IDs pasan a 1 track con 1 ID](assets/stitch_fragments.png)
 
 `stitch_fragments` corrige la fragmentación que provoca `max_coast_s`: si un dron desaparece más tiempo del permitido, el tracker mata el track y al volver crea otro ID. El postfiltro no puede recuperar las detecciones perdidas, pero sí mantener la identidad: el fragmento nuevo hereda el ID del antiguo. La figura usa tracks reales del baseline antes del postfiltro (`reports/fragmentation_experiments/tracks/base.parquet`, `test:S4:I4`): cuatro fragmentos con cuatro IDs pasan a un único track con un único ID, sin mover posiciones ni rellenar los huecos. Está activo en el baseline en orden `tube_merge` → `stitch_fragments` → `altitude`, con configuración conservadora (`max_gap_s=60`, `max_jump_m=500`, velocidad media ≤ 30 m/s, rumbo ≤ 60°, diferencia de velocidad ≤ 10 m/s, `one_to_one: true`).
+
+#### track_classifier
+
+![track_classifier: tracks anónimos → features → probabilidad real/falso → conservar o eliminar](assets/track_classifier.png)
+
+El clasificador se entrena en `test` con tracks etiquetados como reales si se acercan al GT al menos un 20 % de su vida, y como falsos si no. La validación es `leave-one-split_group-out`. El modelo final se entrena con todo `test` y se aplica a `eval`.
+
+Umbral 0.3: GOSPA 78.97 → **78.85** (CV), recall igual, falsos 0.622 → **0.603**, IDs 63 → **54**, tracks 420 → **308**. En `test` con el modelo final el valor es 78.86; el 78.85 es la estimación honesta por CV. El clasificador no arregla los tracks que faltan: solo limpia falsos e IDs.
 
 El orden importa: cada paso recibe la salida del anterior. El relleno de huecos no sustituye al remuestreo: el remuestreo predice con `F`, mientras que `fill_gaps` interpola observaciones. El suavizado y el filtro de plausibilidad son opcionales porque pueden sesgar o eliminar tracks reales; se activan solo tras validarlos en test. En el baseline, `tube_merge` va antes que `stitch_fragments` y `altitude` va al final: con `radius_m=25–50` apenas elimina duplicados y no cambia el GOSPA, pero deja los tracks más limpios para el stitching; con 200 m fusiona 28 y baja a 79.08, aunque puede juntar drones reales cercanos. `altitude` elimina tracks con mediana de `u` > 500 m; el GT está en 3–123 m. Una mejora futura es un suavizado RTS sobre el estado completo, que necesita guardar velocidad y covarianzas de predicción.
 
@@ -486,7 +495,7 @@ La métrica `c=50` es la principal. El baseline a `c=100` queda solo como refere
 - Cobertura GT→detección de posición: 16–39 % a ≤50 m y 28–54 % a ≤100 m; precisión de detección a ≤50 m: 1–14 %. El detalle por grupo está en `reports/tracking_diagnostics.csv`.
 - Cardinalidad: el 95 % del GOSPA es penalización por GT no detectado y tracks falsos; solo el 5 % es error de localización. El 72 % de los tracks no se acerca nunca a ≤50 m de un GT; el 28 % sí.
 - Solo-azimut: 0–88 % del GT tiene un bearing a ≤5°, pero solo 0–5 % tiene ≥2 sensores; la triangulación simultánea no es viable.
-- Tracks: 420 tracks en total (291 en `test`), mediana de vida 10 s; ~99.9 % `coast` y ~0.1 % `confirmed`; no se emiten `tentative`.
+- Tracks: 300 tracks en total (226 en `test`), mediana de vida 10 s; ~99.9 % `coast` y ~0.1 % `confirmed`; no se emiten `tentative`.
 - Líneas verticales: no son sensores direccionales. Son saltos de altitud del radar. Sin prefiltro había 290 tracks con saltos >20 m en 100 ms y 245 de los 275 saltos >50 m eran radar; con el prefiltro actual bajan a 77 tracks y 49 saltos >50 m. El radar tiene 19 % de `|u|>200 m` y máximos >11 km. Los solo-azimut no tocan `u`.
 - Líneas radiales: sí vienen de los sensores direccionales (cámara/acústico/RF). El 40 % de los tracks está a <2° de un sensor solo-azimut; en tracks largos y fantasma sube al 63 % a <5°. Al no observar rango, el track se desliza sobre la visual del sensor.
 - Duplicados: 65 196 copias extra detectadas; el ETL ya las reduce a 161.
@@ -509,12 +518,13 @@ La métrica `c=50` es la principal. El baseline a `c=100` queda solo como refere
 | `min_det_conf=0.9` | 85.44 | 0.084 | 0.804 | mantener como filtro |
 | Drop clase `Unknown` | 80.12 | 0.133 | 0.676 | mantener |
 | Drop `Unknown` + `min_det_conf=0.9` | 79.16 | 0.132 | 0.656 | buena combinación |
-| **Drop `Unknown` + `min_det_conf=0.9` + drop `cyber`** | **78.97** | **0.137** | **0.622** | **baseline actual; postfiltro + latencia + altitud (IDs 63)** |
+| **Drop `Unknown` + `min_det_conf=0.9` + drop `cyber`** | **78.86** | **0.139** | **0.601** | **baseline actual; postfiltro + latencia + altitud + track_classifier (IDs 58; CV 78.85)** |
 | Drop `Unknown` + drop solo-azimut + `cyber` | 80.15 | 0.147 | 0.653 | similar, más IDs |
 | Solo radar + cyber + other con clase dron | 80.15 | 0.147 | 0.653 | alternativa simple |
 | Postfiltro `tube_merge` r=25–50 m | 79.09 | 0.136 | 0.627 | activo en combinación; solo no cambia GOSPA |
 | Postfiltro `tube_merge` r=200 m | 79.08 | 0.136 | 0.627 | riesgo de fusionar drones reales |
 | Postfiltro `tube_merge` + `stitch_fragments` + `altitude` (activo) | 78.97 | 0.137 | 0.622 | IDs 83→63; 20 componentes buenos, 0 malos, 20 neutros |
+| Postfiltro `track_classifier` (activo, umbral 0.3) | 78.86 | 0.139 | 0.601 | CV 78.85; IDs 63→58; tracks 420→300 |
 | Latencia radar `UXYJ` -3.5 s | 79.04 | 0.137 | 0.625 | mantener |
 | Postfiltro `altitude` (mediana |u| > 500 m) | 78.97 | 0.137 | 0.622 | mantener |
 | Postfiltro combinado `fill_gaps` + `moving_average` + `plausibility` + `tube_merge` | 78.84 | 0.110 | 0.627 | no adoptar: baja recall |
@@ -538,6 +548,7 @@ Probado y revertido: `merge_distance` 15/25/50, `hits_to_confirm` 2/4, `chi2_gat
 - **Altitud radar**: `u` es la componente más ruidosa; filtrar `|u|>200 m` empeora el GOSPA (87.87) porque también quita detecciones verdaderas. El problema no es solo el filtro, sino el modelo de medida.
 - **Tracks fantasma**: 259 tracks falsos en el baseline actual, con 142 `Fixed Wing` y 117 `Rotary Wing`; los más largos superan 250 s. Son radar con clase dron, no `Unknown`.
 - **Fragmentación de tracks**: `max_coast_s=3` elimina un track tras 3 s sin detección. Si el dron reaparece, se inicia otro track con ID nuevo. En `test:S3:I3` el mismo Heidrun pasa por `id_1` → `id_4` con 44.6 s de hueco; en el baseline también se fragmenta en varios IDs. `merge_distance_m` solo une duplicados simultáneos, no fragmentos secuenciales.
+- **Auditoría GT→track** (tolerancia 0.5 s, 50 m): 15.8 % de muestras GT tienen track, 4.4 % tienen detección pero no track y 79.8 % no tienen detección. Por drones únicos: 30/38 con track, 1 con detección sin track y 7 sin detección. El cuello de botella es cobertura, no iniciación.
 - **S4:I4** es el grupo más difícil: 24 % de cobertura de posición a ≤50 m y 2 % de bearing a ≤5°. Sin otra fuente de datos, no es realista bajarlo a 50 m.
 
 ### Decisiones y notas

@@ -7,6 +7,7 @@ seleccionado por configuración.
 """
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Mapping
 
 import numpy as np
@@ -14,6 +15,7 @@ import pandas as pd
 from scipy.spatial import cKDTree
 
 from src.schema import TRACK_COLUMNS
+from src.track_classifier import extract_track_features, load_model, predict_proba
 
 
 def _subcfg(cfg: Mapping[str, Any] | None, key: str) -> Mapping[str, Any]:
@@ -58,6 +60,8 @@ def postprocess_tracks(
             output = _stitch_fragments(output, tracker_cfg)
         elif method == "altitude":
             output = _altitude_filter(output, tracker_cfg)
+        elif method == "track_classifier":
+            output = _track_classifier(output, tracker_cfg)
         else:
             raise ValueError(f"Método de postfiltro no soportado: {method}")
     return output
@@ -522,3 +526,39 @@ def _altitude_filter(
     if not keep:
         return pd.DataFrame(columns=TRACK_COLUMNS)
     return pd.concat(keep, ignore_index=True)[TRACK_COLUMNS]
+
+
+def _track_classifier(
+    tracks: pd.DataFrame,
+    tracker_cfg: Mapping[str, Any],
+) -> pd.DataFrame:
+    """[postfiltro] Elimina tracks con baja probabilidad de ser reales.
+
+    El modelo se entrena en `test`; aquí solo se aplica. Mantiene los `track_id`
+    anónimos y no asigna clase ni identidad.
+    """
+    classifier_cfg = _subcfg(tracker_cfg, "postfilter").get("track_classifier", {}) or {}
+    if not bool(classifier_cfg.get("enabled", True)) or tracks.empty:
+        return tracks
+    model_path = classifier_cfg.get("model_path", "models/track_classifier.json")
+    model_file = Path(model_path)
+    if not model_file.is_absolute():
+        model_file = Path(__file__).resolve().parents[1] / model_file
+    if not model_file.exists():
+        return tracks
+    model = load_model(model_file)
+    features = extract_track_features(tracks)
+    probabilities = predict_proba(features, model)
+    threshold = float(classifier_cfg.get("threshold", model.get("threshold", 0.3)))
+    keep = probabilities >= threshold
+    keys = set(
+        zip(
+            features.loc[keep, "split_group"].astype(str),
+            features.loc[keep, "track_id"].astype(str),
+        )
+    )
+    mask = [
+        (str(split_group), str(track_id)) in keys
+        for split_group, track_id in zip(tracks["split_group"], tracks["track_id"])
+    ]
+    return tracks[mask]

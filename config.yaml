@@ -270,7 +270,7 @@ postfilter:
   # --- Pasos a aplicar, en orden ---
   # Se pueden combinar varios pasos, p. ej.
   # [fill_gaps, moving_average, plausibility, tube_merge, stitch_fragments].
-  methods: [tube_merge, stitch_fragments, altitude]
+  methods: [tube_merge, stitch_fragments, altitude, track_classifier]
 
   # --- Parámetros de cada paso ---
   smooth_window: 5              # muestras de la media móvil (moving_average)
@@ -290,6 +290,12 @@ postfilter:
   altitude:
     max_median_alt_m: 500.0
     max_abs_alt_m: null
+
+  # --- track_classifier: probabilidad de que un track sea real ---
+  track_classifier:
+    enabled: true
+    model_path: models/track_classifier.json
+    threshold: 0.3
 
   # --- stitch_fragments: une fragmentos secuenciales del mismo objeto ---
   # Reetiqueta el fragmento nuevo con el ID del fragmento antiguo; no interpola.
