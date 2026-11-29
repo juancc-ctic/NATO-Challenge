@@ -1,8 +1,9 @@
-"""Postfiltro opcional de tracks.
+"""Postfiltro de tracks.
 
-Flujo: postfiltro, después del remuestreo. Ofrece relleno de huecos, suavizado
-y descarte de tracks físicamente imposibles; no es gating, asociación ni
-actualización, y delega en un método concreto seleccionado por configuración.
+Flujo: postfiltro, después del remuestreo. Ofrece relleno de huecos, suavizado,
+descarte de tracks físicamente imposibles y unión de fragmentos secuenciales; no
+es gating, asociación ni actualización, y delega en un método concreto
+seleccionado por configuración.
 """
 from __future__ import annotations
 
@@ -53,6 +54,10 @@ def postprocess_tracks(
             output = _plausibility(output, tracker_cfg, grid_ms)
         elif method == "tube_merge":
             output = _tube_merge(output, tracker_cfg)
+        elif method == "stitch_fragments":
+            output = _stitch_fragments(output, tracker_cfg)
+        elif method == "altitude":
+            output = _altitude_filter(output, tracker_cfg)
         else:
             raise ValueError(f"Método de postfiltro no soportado: {method}")
     return output
@@ -272,3 +277,248 @@ def _tube_merge(
     if not output:
         return pd.DataFrame(columns=TRACK_COLUMNS)
     return pd.concat(output, ignore_index=True)[TRACK_COLUMNS]
+
+
+def _last_hint(track: pd.DataFrame, column: str) -> str | None:
+    """[postfiltro] Última pista no vacía de un track, si existe."""
+    if column not in track:
+        return None
+    values = track[column].dropna().astype(str)
+    values = values[values.str.strip().ne("")]
+    values = values[~values.str.lower().isin({"none", "nan", "unknown"})]
+    return values.iloc[-1] if len(values) else None
+
+
+def _stitch_fragments(
+    tracks: pd.DataFrame,
+    tracker_cfg: Mapping[str, Any],
+) -> pd.DataFrame:
+    """[postfiltro] Reetiqueta fragmentos secuenciales del mismo objeto.
+
+    Si un track termina y otro empieza después, con un hueco y un salto
+    compatibles y la misma clase/serial, se consideran fragmentos del mismo
+    objeto. Se conserva el `track_id` del fragmento más antiguo y se reetiquetan
+    los demás; no se inventan posiciones ni se interpolan huecos.
+    """
+    postfilter_cfg = _subcfg(tracker_cfg, "postfilter")
+    stitch_cfg = postfilter_cfg.get("stitch_fragments", {}) or {}
+    max_gap_s = float(stitch_cfg.get("max_gap_s", 60.0))
+    max_jump_m = float(stitch_cfg.get("max_jump_m", 500.0))
+    max_mean_speed_mps = float(stitch_cfg.get("max_mean_speed_mps", 30.0))
+    min_points = int(stitch_cfg.get("min_points", 2))
+    use_velocity = bool(stitch_cfg.get("use_velocity_prediction", True))
+    require_class = bool(stitch_cfg.get("require_same_class", True))
+    require_serial = bool(stitch_cfg.get("require_same_serial", False))
+    keep_priority = str(stitch_cfg.get("keep", "earliest"))
+    one_to_one = bool(stitch_cfg.get("one_to_one", True))
+    ambiguity_ratio = float(stitch_cfg.get("ambiguity_ratio", 0.7))
+    max_heading_diff_deg = float(stitch_cfg.get("max_heading_diff_deg", 60.0))
+    max_speed_diff_mps = float(stitch_cfg.get("max_speed_diff_mps", 10.0))
+    min_velocity_speed_mps = float(stitch_cfg.get("min_velocity_speed_mps", 1.0))
+
+    output: list[pd.DataFrame] = []
+    for _, group in tracks.groupby("split_group", sort=False):
+        ids = sorted(group["track_id"].astype(str).unique())
+        stats: dict[str, dict[str, Any]] = {}
+        for track_id in ids:
+            track = group[group["track_id"].astype(str) == track_id].sort_values("ts_ms")
+            times = track["ts_ms"].to_numpy(dtype=np.int64)
+            positions = track[["n", "e", "u"]].to_numpy(dtype=float)
+            finite = np.isfinite(positions).all(axis=1)
+            times = times[finite]
+            positions = positions[finite]
+            if len(times) < min_points:
+                continue
+            stats[track_id] = {
+                "times": times,
+                "positions": positions,
+                "t0": int(times.min()),
+                "t1": int(times.max()),
+                "duration": (int(times.max()) - int(times.min())) / 1000.0,
+                "hits": int(track["hits"].max()) if "hits" in track else len(track),
+                "class_hint": _last_hint(track, "sensor_class_hint"),
+                "serial_hint": _last_hint(track, "sensor_serial_hint"),
+            }
+
+        valid_ids = [track_id for track_id in ids if track_id in stats]
+        parent = {track_id: track_id for track_id in valid_ids}
+
+        def find(track_id: str) -> str:
+            while parent[track_id] != track_id:
+                parent[track_id] = parent[parent[track_id]]
+                track_id = parent[track_id]
+            return track_id
+
+        def union(left: str, right: str) -> None:
+            root_left, root_right = find(left), find(right)
+            if root_left != root_right:
+                parent[root_right] = root_left
+
+        def velocity(track_stats: dict[str, Any], at_start: bool) -> np.ndarray | None:
+            times = track_stats["times"]
+            positions = track_stats["positions"]
+            if len(times) < 2:
+                return None
+            if at_start:
+                dt = (times[1] - times[0]) / 1000.0
+                if dt <= 0:
+                    return None
+                return (positions[1] - positions[0]) / dt
+            dt = (times[-1] - times[-2]) / 1000.0
+            if dt <= 0:
+                return None
+            return (positions[-1] - positions[-2]) / dt
+
+        # Solo se comparan pares secuenciales: A termina antes de que B empiece.
+        candidates: dict[str, list[tuple[float, str]]] = {
+            track_id: [] for track_id in valid_ids
+        }
+        for left in valid_ids:
+            left_stats = stats[left]
+            for right in valid_ids:
+                if left == right:
+                    continue
+                right_stats = stats[right]
+                gap_ms = right_stats["t0"] - left_stats["t1"]
+                if gap_ms <= 0:
+                    continue
+                gap_s = gap_ms / 1000.0
+                if gap_s > max_gap_s:
+                    continue
+                if require_class:
+                    left_class = left_stats["class_hint"]
+                    right_class = right_stats["class_hint"]
+                    if (
+                        left_class
+                        and right_class
+                        and left_class.lower() != right_class.lower()
+                    ):
+                        continue
+                if require_serial:
+                    left_serial = left_stats["serial_hint"]
+                    right_serial = right_stats["serial_hint"]
+                    if left_serial and right_serial and left_serial != right_serial:
+                        continue
+                jump = float(
+                    np.linalg.norm(
+                        right_stats["positions"][0] - left_stats["positions"][-1]
+                    )
+                )
+                if jump > max_jump_m:
+                    continue
+                if max_mean_speed_mps > 0 and jump / gap_s > max_mean_speed_mps:
+                    continue
+                left_velocity = velocity(left_stats, at_start=False)
+                right_velocity = velocity(right_stats, at_start=True)
+                if left_velocity is not None and right_velocity is not None:
+                    left_speed = float(np.linalg.norm(left_velocity))
+                    right_speed = float(np.linalg.norm(right_velocity))
+                    if abs(left_speed - right_speed) > max_speed_diff_mps:
+                        continue
+                    if (
+                        left_speed >= min_velocity_speed_mps
+                        and right_speed >= min_velocity_speed_mps
+                    ):
+                        cosine = float(
+                            np.dot(left_velocity, right_velocity)
+                            / (left_speed * right_speed)
+                        )
+                        cosine = float(np.clip(cosine, -1.0, 1.0))
+                        if (
+                            float(np.degrees(np.arccos(cosine)))
+                            > max_heading_diff_deg
+                        ):
+                            continue
+                if use_velocity and left_velocity is not None:
+                    predicted = left_stats["positions"][-1] + left_velocity * gap_s
+                    distance = float(
+                        np.linalg.norm(right_stats["positions"][0] - predicted)
+                    )
+                else:
+                    distance = jump
+                if distance > max_jump_m:
+                    continue
+                candidates[right].append((distance / max(gap_s, 1.0), left))
+
+        # Cada fragmento nuevo elige un único predecesor; si hay empate, no se une.
+        edges: list[tuple[float, str, str]] = []
+        for right, options in candidates.items():
+            if not options:
+                continue
+            options.sort(key=lambda item: item[0])
+            best_cost, best_left = options[0]
+            if (
+                0.0 < ambiguity_ratio < 1.0
+                and len(options) > 1
+                and best_cost > ambiguity_ratio * options[1][0]
+            ):
+                continue
+            edges.append((best_cost, best_left, right))
+        if one_to_one:
+            edges.sort(key=lambda item: item[0])
+            has_successor: set[str] = set()
+            has_predecessor: set[str] = set()
+            for _, left, right in edges:
+                if left in has_successor or right in has_predecessor:
+                    continue
+                has_successor.add(left)
+                has_predecessor.add(right)
+                union(left, right)
+        else:
+            for _, left, right in edges:
+                union(left, right)
+
+        clusters: dict[str, list[str]] = {}
+        for track_id in valid_ids:
+            clusters.setdefault(find(track_id), []).append(track_id)
+        mapping: dict[str, str] = {track_id: track_id for track_id in ids}
+        for members in clusters.values():
+            if len(members) == 1:
+                continue
+            if keep_priority == "longest":
+                best = max(members, key=lambda t: (stats[t]["duration"], stats[t]["hits"]))
+            elif keep_priority == "hits":
+                best = max(members, key=lambda t: (stats[t]["hits"], stats[t]["duration"]))
+            else:
+                best = min(members, key=lambda t: stats[t]["t0"])
+            for member in members:
+                mapping[member] = best
+        relabeled = group.copy()
+        relabeled["track_id"] = relabeled["track_id"].astype(str).map(
+            lambda track_id: mapping.get(track_id, track_id)
+        )
+        output.append(relabeled)
+    if not output:
+        return pd.DataFrame(columns=TRACK_COLUMNS)
+    return pd.concat(output, ignore_index=True)[TRACK_COLUMNS]
+
+
+def _altitude_filter(
+    tracks: pd.DataFrame,
+    tracker_cfg: Mapping[str, Any],
+) -> pd.DataFrame:
+    """[postfiltro] Descarta tracks con altitud mediana o máxima imposible.
+
+    Los tracks falsos de radar suelen acumular saltos de `u`; el GT está en
+    3-123 m. Se filtra por track completo, no por detección.
+    """
+    altitude_cfg = _subcfg(tracker_cfg, "postfilter").get("altitude", {}) or {}
+    max_median_alt = altitude_cfg.get("max_median_alt_m")
+    max_abs_alt = altitude_cfg.get("max_abs_alt_m")
+    if max_median_alt is None and max_abs_alt is None:
+        return tracks
+    keep: list[pd.DataFrame] = []
+    for _, track in tracks.groupby(["split_group", "track_id"], sort=False):
+        values = track["u"].to_numpy(dtype=float)
+        values = values[np.isfinite(values)]
+        if len(values) == 0:
+            keep.append(track)
+            continue
+        if max_median_alt is not None and float(np.median(np.abs(values))) > float(max_median_alt):
+            continue
+        if max_abs_alt is not None and float(np.max(np.abs(values))) > float(max_abs_alt):
+            continue
+        keep.append(track)
+    if not keep:
+        return pd.DataFrame(columns=TRACK_COLUMNS)
+    return pd.concat(keep, ignore_index=True)[TRACK_COLUMNS]

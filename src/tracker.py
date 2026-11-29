@@ -8,7 +8,7 @@ postfiltro son capas de gestión posteriores.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 
 import numpy as np
@@ -44,6 +44,10 @@ class Track:
     serial_norm: str | None = None
     initiated_by_drone: bool = False
     bearing_only: bool = False
+    # Instrumentación (Paso 0): no se usa todavía para decidir nada.
+    score: float = 0.0
+    sensor_types: set[str] = field(default_factory=set)
+    nis_ema: float = 1.0
 
 
 def _tracker_config(cfg: Any) -> Mapping[str, Any]:
@@ -133,6 +137,16 @@ def update(
         residual = measurement.z - measurement.H @ track.state
     innovation = measurement.H @ track.covariance @ measurement.H.T + measurement.R
     gain = track.covariance @ measurement.H.T @ np.linalg.inv(innovation)
+    # Instrumentación (Paso 0): NIS y diversidad de sensores, sin usarlos aún.
+    try:
+        nis = float(residual.T @ np.linalg.solve(innovation, residual))
+        track.nis_ema = 0.8 * track.nis_ema + 0.2 * nis
+    except np.linalg.LinAlgError:
+        pass
+    sensor_type = str(measurement.sensor_type)
+    if sensor_type not in track.sensor_types:
+        track.sensor_types.add(sensor_type)
+        track.score += 0.5
     track.state = track.state + gain @ residual
     identity = np.eye(track.state.size)
     correction = identity - gain @ measurement.H
@@ -199,6 +213,8 @@ def initialize_track(
         last_update_ms=int(now_ms),
         class_norm=detection.get("class_norm"),
         serial_norm=detection.get("serial_norm"),
+        score=1.0,
+        sensor_types={str(detection.get("sensor_type", "other"))},
         initiated_by_drone=_is_true(detection.get("class_is_drone")),
         bearing_only=not has_position,
     )
@@ -275,6 +291,13 @@ def _can_initiate(
     Pertenece al ciclo de vida: decide nacimiento de un track.
     """
     if _is_true(detection.get("class_is_non_drone")):
+        return False
+    lifecycle_cfg = _subcfg(tracker_cfg, "lifecycle")
+    blocked_sensors = {
+        str(sensor_id)
+        for sensor_id in (lifecycle_cfg.get("initiation_blocked_sensor_ids", []) or [])
+    }
+    if str(detection.get("sensor_id", "")) in blocked_sensors:
         return False
     has_position = (
         _is_true(detection.get("has_position"))
@@ -524,21 +547,43 @@ def manage_tracks(
             track.hits += 1
             track.misses = 0
             track.age += 1
+            track.score += 1.0
             threshold = (
                 hits_to_confirm
                 if track.initiated_by_drone
                 else hits_to_confirm_unknown
             )
+            existence_cfg = _subcfg(tracker_cfg, "existence")
+            if (
+                bool(existence_cfg.get("confirm_radar_only", False))
+                and track.sensor_types == {"radar"}
+            ):
+                threshold = max(
+                    threshold,
+                    int(existence_cfg.get("radar_only_hits_to_confirm", 8)),
+                )
             if track.status in {"tentative", "coast"} and track.hits >= threshold:
                 track.status = "confirmed"
         else:
             track.misses += 1
             track.age += 1
+            track.score -= 1.0
             if track.status == "confirmed":
                 track.status = "coast"
             if now_ms - track.last_update_ms > max_coast_ms:
                 track.status = "deleted"
             elif track.status == "tentative" and track.misses >= max_tentative_misses:
+                track.status = "deleted"
+    existence_cfg = _subcfg(tracker_cfg, "existence")
+    if bool(existence_cfg.get("enabled", False)):
+        delete_hit_rate = float(existence_cfg.get("delete_hit_rate", 0.6))
+        delete_min_age = int(existence_cfg.get("delete_min_age", 10))
+        delete_statuses = set(existence_cfg.get("delete_statuses", ["tentative", "coast"]))
+        for track in tracks:
+            if track.status not in delete_statuses or track.age < delete_min_age:
+                continue
+            hit_rate = track.hits / max(track.hits + track.misses, 1)
+            if hit_rate < delete_hit_rate:
                 track.status = "deleted"
     tracks = [track for track in tracks if track.status != "deleted"]
     for detection in _filter_initiations(
@@ -581,7 +626,44 @@ def _snapshot(track: Track, now_ms: int) -> dict[str, Any]:
         "sensor_class_hint": track.class_norm,
         "sensor_serial_hint": track.serial_norm,
         "u": float(track.state[2]) if state_dim >= 3 else float("nan"),
+        "score": float(track.score),
+        "nis_ema": float(track.nis_ema),
+        "sensor_count": int(len(track.sensor_types)),
     }
+
+
+def _apply_latency_offsets(
+    detections: pd.DataFrame,
+    tracker_cfg: Mapping[str, Any],
+) -> pd.DataFrame:
+    """[pre-asociación] Corrige el reloj de sensores con latencia conocida.
+
+    Suma un offset en ms a `ts_ms` por `sensor_id`; las excepciones por
+    `split_group:sensor_id` tienen prioridad. No toca posiciones ni etiquetas.
+    """
+    latency_cfg = _subcfg(tracker_cfg, "latency")
+    if not bool(latency_cfg.get("enabled", False)) or detections.empty:
+        return detections
+    offsets = latency_cfg.get("sensor_offsets_ms", {}) or {}
+    group_offsets = latency_cfg.get("split_group_sensor_offsets_ms", {}) or {}
+    if not offsets and not group_offsets:
+        return detections
+    output = detections.copy()
+    sensors = output["sensor_id"].astype(str)
+    groups = output["split_group"].astype(str)
+    offset_values = np.zeros(len(output), dtype=np.int64)
+    for sensor_id, offset in offsets.items():
+        mask = (sensors == str(sensor_id)).to_numpy()
+        offset_values[mask] = int(round(float(offset)))
+    for key, offset in group_offsets.items():
+        text = str(key)
+        if ":" not in text:
+            continue
+        split_group, sensor_id = text.rsplit(":", 1)
+        mask = ((groups == split_group) & (sensors == sensor_id)).to_numpy()
+        offset_values[mask] = int(round(float(offset)))
+    output["ts_ms"] = output["ts_ms"].to_numpy(dtype=np.int64) + offset_values
+    return output
 
 
 def run_tracker(detections: pd.DataFrame, cfg: Any) -> pd.DataFrame:
@@ -597,18 +679,12 @@ def run_tracker(detections: pd.DataFrame, cfg: Any) -> pd.DataFrame:
     assignment_method = str(
         _subcfg(tracker_cfg, "association").get("method", "hungarian")
     )
-    # PENDIENTE DE DECIDIR (propuesta, no aplicada): corregir la latencia de algunos sensores
-    # antes de asociar. `python -m src.cli labels` (reports/labels/sensors.csv) mide que el error
-    # con el GT baja mucho si se adelanta su `ts_ms`:
-    #   - fusión LJJX (Charlie/Delta/Echo): ~2 s tarde; error mediano 20-30 m -> 2-7 m.
-    #   - radar UXYJ (Charlie/Echo): ~3-4 s tarde; error mediano ~60 m -> ~20 m.
-    # Idea: restar un offset por sensor_id (en config.yaml) a `ts_ms` aquí, y medir el efecto con
-    # `scripts/compare_report.py --tracks-b` o el visor (`--tracks-b`). Ojo: LJJX solo ve drones
-    # amigos y no existe en eval.
     # Prefiltro: limpia y descarta detecciones no plausibles.
     frame = preprocess_detections(detections, tracker_cfg)
     if frame.empty:
         return pd.DataFrame(columns=TRACK_COLUMNS)
+    # Latencia: adelanta/retrasa el reloj de sensores conocidos antes de asociar.
+    frame = _apply_latency_offsets(frame, tracker_cfg)
     frame = frame.sort_values(["split_group", "ts_ms", "sensor_id"])
     output: list[pd.DataFrame] = []
     # Cada split_group es una iteración independiente.
@@ -726,11 +802,13 @@ def run_tracker(detections: pd.DataFrame, cfg: Any) -> pd.DataFrame:
             for track in tracks:
                 history.append(_snapshot(track, int(timestamp)))
             last_timestamp = int(timestamp)
-        # Remuestreo a la rejilla de entrega y postfiltro opcional.
+        # Remuestreo a la rejilla de entrega y postfiltro.
         resampled = resample_tracks(history, grid_ms, tracker_cfg)
-        resampled = postprocess_tracks(resampled, tracker_cfg, grid_ms)
+        # El postfiltro trabaja sobre los tracks que se emiten: primero se
+        # descartan los tentative y después se unen duplicados/fragmentos.
         if not output_tentative and not resampled.empty:
             resampled = resampled[resampled["status"] != "tentative"]
+        resampled = postprocess_tracks(resampled, tracker_cfg, grid_ms)
         resampled = _renumber_track_ids(resampled)
         output.append(resampled)
     if not output:

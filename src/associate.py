@@ -164,6 +164,7 @@ def build_cost_matrix(
     invalid_cost = float(association_cfg.get("invalid_cost", DEFAULT_INVALID_COST))
     class_weight = float(association_cfg.get("cost_class_weight", 0.0))
     serial_weight = float(association_cfg.get("cost_serial_weight", 0.0))
+    bearing_penalty = float(association_cfg.get("cost_bearing_penalty", 0.0))
     cost = np.asarray(distances, dtype=float).copy()
     cost[~np.asarray(valid, dtype=bool)] = invalid_cost
     # Penaliza clase/serial distintos; el gating ya invalidó pares imposibles.
@@ -171,6 +172,8 @@ def build_cost_matrix(
         for j, detection in enumerate(detections):
             if not bool(valid[i, j]):
                 continue
+            if bearing_penalty > 0.0 and not bool(detection.get("has_position", False)):
+                cost[i, j] += bearing_penalty
             detection_class = detection.get("class_norm")
             if (
                 class_weight > 0.0
