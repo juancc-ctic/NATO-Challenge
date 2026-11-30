@@ -172,8 +172,13 @@ def _azimuth_measurement(
         H = np.vstack([H, H_el])
         z.append(math.radians(float(detection["el_deg"])))
         prediction.append(math.atan2(du, r))
-        sigma_el_deg = _subcfg(cfg, "measurement").get("sigma_el_deg", sigma_az_rad)
-        sigmas.append(math.radians(float(sigma_el_deg)))
+        sigma_el_cfg = _subcfg(cfg, "measurement").get("sigma_el_deg")
+        sigma_el_rad = (
+            sigma_az_rad
+            if sigma_el_cfg is None
+            else math.radians(float(sigma_el_cfg))
+        )
+        sigmas.append(sigma_el_rad)
     return Measurement(
         z=np.asarray(z, dtype=float),
         H=H,

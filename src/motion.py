@@ -48,8 +48,9 @@ def _constant_velocity(
         size = 2 * state_dim
         return np.eye(size), np.zeros((size, size), dtype=float)
     max_dt = _subcfg(cfg, "motion").get("max_dt_s")
+    q_step = step
     if max_dt is not None:
-        step = min(step, float(max_dt))
+        q_step = min(q_step, float(max_dt))
     identity = np.eye(state_dim)
     size = 2 * state_dim
     # F: posición += velocidad·Δt; velocidad se mantiene.
@@ -59,11 +60,11 @@ def _constant_velocity(
         _subcfg(cfg, "motion").get("process_noise_mps2", 2.0)
     )
     variance = acceleration * acceleration
-    # Q: ruido DWNA, varianza de aceleración integrada en Δt.
+    # Q: ruido DWNA; `max_dt_s` solo recorta Q, no la transición F.
     Q = variance * np.block(
         [
-            [(step**4 / 4.0) * identity, (step**3 / 2.0) * identity],
-            [(step**3 / 2.0) * identity, (step**2) * identity],
+            [(q_step**4 / 4.0) * identity, (q_step**3 / 2.0) * identity],
+            [(q_step**3 / 2.0) * identity, (q_step**2) * identity],
         ]
     )
     return F, Q
