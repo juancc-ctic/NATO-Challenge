@@ -55,12 +55,21 @@ def _known(value: Any) -> bool:
     }
 
 
-def _chi2_threshold(dof: int, cfg: Mapping[str, Any] | None) -> float:
+def _chi2_threshold(
+    dof: int,
+    cfg: Mapping[str, Any] | None,
+    kind: str = "position",
+) -> float:
     """[gating] Umbral χ² según confianza y grados de libertad.
 
-    Pertenece a gating: fija la puerta que usa `_gating_chi2`.
+    Pertenece a gating: fija la puerta que usa `_gating_chi2`. Los bearings
+    usan un umbral propio porque solo tienen 1 grado de libertad.
     """
     gating_cfg = _subcfg(cfg, "gating")
+    if kind == "bearing":
+        bearing_fixed = gating_cfg.get("chi2_gate_bearing")
+        if bearing_fixed is not None:
+            return float(bearing_fixed)
     fixed = gating_cfg.get("chi2_gate")
     if fixed is not None:
         return float(fixed)
@@ -132,7 +141,9 @@ def _gating_chi2(
             except np.linalg.LinAlgError:
                 continue
             distances[i, j] = distance
-            accepted = distance <= _chi2_threshold(int(measurement.z.size), cfg)
+            accepted = distance <= _chi2_threshold(
+                int(measurement.z.size), cfg, measurement.kind
+            )
             # Puerta física opcional para medidas de posición.
             if gate_distance_m is not None and measurement.z.size >= 2:
                 position_distance = float(

@@ -194,6 +194,8 @@ tracker:
     # Probado 13.8–100: 16.3 mejora GOSPA pero baja recall/ID.
     # Se mantiene 100.
     chi2_gate: 100.0
+    # Umbral propio para bearings (1 grado de libertad); 10.8 ≈ χ² 99.9 %.
+    chi2_gate_bearing: 10.8
     # Distancia máxima de asociación para medidas de posición, en metros.
     # No se baja: el error típico GT→detección es 82–304 m.
     gate_distance_m: 300.0
