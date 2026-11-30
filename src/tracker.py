@@ -154,10 +154,11 @@ def update(
         correction @ track.covariance @ correction.T
         + gain @ measurement.R @ gain.T
     )
-    track.last_update_ms = int(now_ms)
+    if measurement.kind == "position" or track.bearing_only:
+        track.last_update_ms = int(now_ms)
     if getattr(measurement, "kind", "position") == "position":
         track.bearing_only = False
-    if measurement.class_norm is not None:
+    if measurement.class_norm is not None and _known(measurement.class_norm):
         track.class_norm = measurement.class_norm
     if measurement.serial_norm is not None:
         track.serial_norm = measurement.serial_norm
@@ -201,6 +202,14 @@ def initialize_track(
             state, covariance, detection, state_dim, tracker_cfg
         )
     covariance[state_dim:, state_dim:] = (velocity_sigma**2) * np.eye(state_dim)
+    if (
+        has_position
+        and bool(measurement_cfg.get("initial_velocity_from_report", False))
+        and _is_true(detection.get("has_velocity"))
+    ):
+        _initialize_reported_velocity(
+            state, covariance, detection, state_dim, measurement_cfg
+        )
     return Track(
         track_id=track_id,
         split_group=split_group,
@@ -265,6 +274,38 @@ def _initialize_bearing_state(
     )
     if state_dim >= 3:
         covariance[2, 2] = altitude_sigma**2
+
+
+def _initialize_reported_velocity(
+    state: np.ndarray,
+    covariance: np.ndarray,
+    detection: Mapping[str, Any],
+    state_dim: int,
+    measurement_cfg: Mapping[str, Any],
+) -> None:
+    """[ciclo de vida] Inicia la velocidad con la reportada por el sensor.
+
+    Solo se usa si `vn` y `ve` son finitos y la velocidad es plausible. El
+    sigma reportado suele ser 0; se aplica un suelo para no sobreconfiar.
+    """
+    vn = detection.get("vn")
+    ve = detection.get("ve")
+    if not (_finite(vn) and _finite(ve)):
+        return
+    velocity = np.zeros(3, dtype=float)
+    velocity[0] = float(vn)
+    velocity[1] = float(ve)
+    if state_dim >= 3:
+        velocity[2] = _as_float(detection.get("vu"), 0.0)
+    max_speed = float(measurement_cfg.get("initial_velocity_max_mps", 40.0))
+    if float(np.linalg.norm(velocity[:state_dim])) > max_speed:
+        return
+    floor = float(measurement_cfg.get("initial_velocity_sigma_floor_mps", 10.0))
+    keys = ("sigma_vn", "sigma_ve", "sigma_vu")
+    for axis in range(state_dim):
+        state[state_dim + axis] = velocity[axis]
+        sigma = _as_float(detection.get(keys[axis]), floor)
+        covariance[state_dim + axis, state_dim + axis] = max(sigma, floor) ** 2
 
 
 def _is_bearing_only(detection: Mapping[str, Any]) -> bool:
@@ -753,7 +794,8 @@ def run_tracker(detections: pd.DataFrame, cfg: Any) -> pd.DataFrame:
                             int(timestamp),
                             tracker_cfg,
                         )
-                        updated_ids.add(tracks[track_index].track_id)
+                        if measurement.kind == "position" or tracks[track_index].bearing_only:
+                            updated_ids.add(tracks[track_index].track_id)
                     # Las detecciones libres pasan al ciclo de vida.
                     for detection_index in result.unassigned_detections:
                         unassigned.append(records[detection_index])

@@ -37,6 +37,13 @@ def _subcfg(cfg: Mapping[str, Any] | None, key: str) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
 
 
+def _finite(value: Any) -> bool:
+    try:
+        return value is not None and bool(np.isfinite(float(value)))
+    except (TypeError, ValueError):
+        return False
+
+
 def _known(value: Any) -> bool:
     """[asociación] Indica si una etiqueta es utilizable.
 
@@ -66,14 +73,16 @@ def _chi2_threshold(
     usan un umbral propio porque solo tienen 1 grado de libertad.
     """
     gating_cfg = _subcfg(cfg, "gating")
+    confidence = float(gating_cfg.get("confidence", 0.999))
     if kind == "bearing":
         bearing_fixed = gating_cfg.get("chi2_gate_bearing")
-        if bearing_fixed is not None:
+        if dof == 1 and bearing_fixed is not None:
             return float(bearing_fixed)
+        if dof > 1:
+            return float(chi2.ppf(confidence, dof))
     fixed = gating_cfg.get("chi2_gate")
     if fixed is not None:
         return float(fixed)
-    confidence = float(gating_cfg.get("confidence", 0.999))
     return float(chi2.ppf(confidence, dof))
 
 
@@ -144,8 +153,31 @@ def _gating_chi2(
             accepted = distance <= _chi2_threshold(
                 int(measurement.z.size), cfg, measurement.kind
             )
-            # Puerta física opcional para medidas de posición.
-            if gate_distance_m is not None and measurement.z.size >= 2:
+            # Un bearing solo entra si reduce la incertidumbre tangencial.
+            if (
+                measurement.kind == "bearing"
+                and bool(_subcfg(cfg, "gating").get("bearing_information_gate", False))
+                and _finite(detection.get("sensor_n"))
+                and _finite(detection.get("sensor_e"))
+            ):
+                dn = float(state[0]) - float(detection["sensor_n"])
+                de = float(state[1]) - float(detection["sensor_e"])
+                radius = float(np.hypot(dn, de))
+                if radius > 1e-6:
+                    tangent = np.asarray([-de / radius, dn / radius], dtype=float)
+                    tangent_var = float(
+                        tangent @ covariance[:2, :2] @ tangent
+                    )
+                    sigma_az = float(np.sqrt(measurement.R[0, 0]))
+                    bearing_var = (radius * sigma_az) ** 2
+                    k = float(_subcfg(cfg, "gating").get("bearing_information_k", 1.0))
+                    accepted = accepted and bearing_var <= k * tangent_var
+            # Puerta física opcional solo para medidas de posición.
+            if (
+                gate_distance_m is not None
+                and measurement.kind == "position"
+                and measurement.z.size >= 2
+            ):
                 position_distance = float(
                     np.linalg.norm(measurement.z[:2] - state[:2])
                 )

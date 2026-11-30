@@ -155,8 +155,12 @@ tracker:
   motion:
     model: constant_velocity
     # Aceleración eficaz del ruido de proceso, en m/s².
-    # Mejor valor de la rejilla 0.1–2 en folds de test.
-    process_noise_mps2: 2.0
+    # Probado 2–4 con el prefiltro actual; 4 es el mejor.
+    process_noise_mps2: 4.0
+    # dwna: ruido discreto actual | cwna: ruido continuo (se conserva al partir dt).
+    process_noise_model: cwna
+    # Ruido vertical separado del horizontal; el radar salta en u.
+    process_noise_mps2_u: 1.0
     # Tope de dt para evitar Q desmedido en huecos largos, en s.
     max_dt_s: 5.0
   # Modelos de medida y ruido.
@@ -172,6 +176,10 @@ tracker:
     # Sigma inicial de velocidad si el track nace sin ella, en m/s.
     # Mejor valor de la rejilla 5–50 en los 6 folds de test.
     initial_velocity_sigma_mps: 50.0
+    # Usa la velocidad reportada al nacer; solo si es finita y plausible.
+    initial_velocity_from_report: true
+    initial_velocity_sigma_floor_mps: 10.0
+    initial_velocity_max_mps: 40.0
     # Sigma inicial de altitud si el track nace sin u, en m.
     # GT `u` está en 3-123 m; 200 m cubre el rango.
     initial_altitude_sigma_m: 200.0
@@ -196,6 +204,9 @@ tracker:
     chi2_gate: 100.0
     # Umbral propio para bearings (1 grado de libertad); 10.8 ≈ χ² 99.9 %.
     chi2_gate_bearing: 10.8
+    # Aplica un bearing solo si reduce la incertidumbre tangencial del track.
+    bearing_information_gate: true
+    bearing_information_k: 1.0
     # Distancia máxima de asociación para medidas de posición, en metros.
     # No se baja: el error típico GT→detección es 82–304 m.
     gate_distance_m: 300.0

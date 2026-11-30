@@ -51,15 +51,15 @@ def card(ax, x, y, w, h, title, color, number=None):
     ax.text(x + 0.55, y + h - 0.25, title, color=INK, fontsize=10.5, fontweight="bold", va="center")
 
 
-def chip(ax, x, y, text, color):
+def chip(ax, x, y, text, color, width=1.25):
     ax.add_patch(
         FancyBboxPatch(
-            (x, y), 1.25, 0.28,
+            (x, y), width, 0.28,
             boxstyle="round,pad=0.05,rounding_size=0.12",
             linewidth=0.8, edgecolor=color + "66", facecolor="white",
         )
     )
-    ax.text(x + 0.625, y + 0.14, text, ha="center", va="center", fontsize=7.3, color=INK)
+    ax.text(x + width / 2.0, y + 0.14, text, ha="center", va="center", fontsize=7.3, color=INK)
 
 
 def arrow(ax, start, end, color=MUTED):
@@ -86,13 +86,13 @@ def main():
     # Pipeline cards
     card(ax, 0.5, 5.55, 2.7, 1.9, "Tracks anónimos", BLUE, 1)
     ax.text(1.05, 6.55, "id_0 · id_1 · id_2 · …", fontsize=8.2, color=MUTED)
-    chip(ax, 0.95, 5.95, "sin clase", BLUE)
-    chip(ax, 1.95, 5.95, "sin identidad", BLUE)
+    chip(ax, 0.75, 5.95, "sin clase", BLUE, width=1.05)
+    chip(ax, 1.9, 5.95, "sin identidad", BLUE, width=1.05)
 
     card(ax, 3.45, 5.55, 3.2, 1.9, "Features por track", ORANGE, 2)
     features = ["hits / misses", "edad", "duración", "altitud", "velocidad", "covarianza", "huecos", "estado"]
     for i, feature in enumerate(features):
-        chip(ax, 3.75 + (i % 2) * 1.35, 6.72 - (i // 2) * 0.38, feature, ORANGE)
+        chip(ax, 3.7 + (i % 2) * 1.35, 6.72 - (i // 2) * 0.38, feature, ORANGE, width=1.3)
 
     card(ax, 6.95, 5.55, 2.8, 1.9, "Modelo logístico", PURPLE, 3)
     ax.text(7.55, 6.5, "P(real) = σ(w·x + b)", fontsize=8.2, color=MUTED)

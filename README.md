@@ -249,26 +249,27 @@ En el baseline está activo solo para el radar `UXYJ` con `-3.5 s`, que es el ca
 
 ### Movimiento: $F$ (modelo de movimiento) y $Q$ (ruido del proceso)
 
-`src/motion.py` construye `F` y `Q`. `F` sale de la física de velocidad constante: la posición avanza con la velocidad y la velocidad se mantiene. `Q` modela que la velocidad no es perfectamente constante: se añade una aceleración eficaz $q$ (m/s²) con el bloque de ruido blanco.
+`src/motion.py` construye `F` y `Q`. `F` sale de la física de velocidad constante: la posición avanza con la velocidad y la velocidad se mantiene. `Q` modela que la velocidad no es perfectamente constante: se añade una aceleración eficaz $q$ (m/s²) con el bloque de ruido blanco. El baseline usa CWNA con $q=4$ m/s² en horizontal y $q_u=1$ m/s² en vertical; `max_dt_s` recorta solo $Q$, no $F$.
 
 `F` es la forma matricial de la dinámica de velocidad constante: la posición se actualiza como $p_k = p_{k-1} + v_{k-1}\,\Delta t$ y la velocidad se mantiene como $v_k = v_{k-1}$.
 
-La derivación es la del modelo de **aceleración blanca discreta** (DWNA). Si en cada paso la aceleración es una variable aleatoria de media cero y varianza $q^2$, entonces el incremento de velocidad es $\Delta v = a\,\Delta t$ y el de posición es $\Delta p = a\,\Delta t^2/2$. Por tanto (por la definición de varianza y la bilinealidad de la covarianza: si $\mathbb{E}[a]=0$, entonces $\mathbb{E}[a^2]=\operatorname{Var}(a)$ y $\operatorname{Cov}(\alpha a,\beta a)=\alpha\beta\operatorname{Var}(a)$):
+El baseline usa **CWNA** (aceleración blanca continua): la aceleración tiene media cero y densidad espectral $q^2$, y al integrar en $\Delta t$ sale
 
 $$
-\mathbb{E}[\Delta p^2] = q^2\frac{\Delta t^4}{4},
+\mathbb{E}[\Delta p^2] = q^2\frac{\Delta t^3}{3},
 \qquad
-\mathbb{E}[\Delta p\,\Delta v] = q^2\frac{\Delta t^3}{2},
+\mathbb{E}[\Delta p\,\Delta v] = q^2\frac{\Delta t^2}{2},
 \qquad
-\mathbb{E}[\Delta v^2] = q^2\Delta t^2
+\mathbb{E}[\Delta v^2] = q^2\Delta t
 $$
 
-El modelo continuo equivalente (CWNA) usaría $\Delta t^3/3$, $\Delta t^2/2$ y $\Delta t$; aquí se usa el discreto porque el tracker avanza entre detecciones.
+El modelo discreto DWNA ($\Delta t^4/4$, $\Delta t^3/2$, $\Delta t^2$) queda como alternativa configurable. El ruido vertical se separa del horizontal porque el radar salta en $u$.
 
 $$
 F = \begin{bmatrix} I_3 & \Delta t I_3 \\ 0_3 & I_3 \end{bmatrix},
 \qquad
-Q = q^2 \begin{bmatrix} \frac{\Delta t^4}{4}I_3 & \frac{\Delta t^3}{2}I_3 \\ \frac{\Delta t^3}{2}I_3 & \Delta t^2 I_3 \end{bmatrix}
+Q = \begin{bmatrix} \frac{\Delta t^3}{3}D & \frac{\Delta t^2}{2}D \\ \frac{\Delta t^2}{2}D & \Delta t D \end{bmatrix},
+\quad D=\operatorname{diag}(q^2,q^2,q_u^2)
 $$
 
 La predicción es:
@@ -403,7 +404,7 @@ Está en `src/postfilter.py` y se configura en el grupo top-level `postfilter:` 
 
 El clasificador se entrena en `test` con tracks etiquetados como reales si se acercan al GT al menos un 20 % de su vida, y como falsos si no. La validación es `leave-one-split_group-out`. El modelo final se entrena con todo `test` y se aplica a `eval`.
 
-Umbral 0.3: GOSPA 78.97 → **78.85** (CV), recall igual, falsos 0.622 → **0.603**, IDs 63 → **54**, tracks 420 → **308**. En `test` con el modelo final el valor es 78.86; el 78.85 es la estimación honesta por CV. El clasificador no arregla los tracks que faltan: solo limpia falsos e IDs.
+Umbral 0.3: GOSPA 78.97 → **78.85** (CV), recall igual, falsos 0.622 → **0.603**, IDs 63 → **54**, tracks 420 → **308**. En `test` con el modelo final y sin velocidad reportada el valor era 78.86; con el baseline actual es 78.22. El 78.85 es la estimación honesta por CV. El clasificador no arregla los tracks que faltan: solo limpia falsos e IDs.
 
 El orden importa: cada paso recibe la salida del anterior. El relleno de huecos no sustituye al remuestreo: el remuestreo predice con `F`, mientras que `fill_gaps` interpola observaciones. El suavizado y el filtro de plausibilidad son opcionales porque pueden sesgar o eliminar tracks reales; se activan solo tras validarlos en test. En el baseline, `tube_merge` va antes que `stitch_fragments` y `altitude` va al final: con `radius_m=25–50` apenas elimina duplicados y no cambia el GOSPA, pero deja los tracks más limpios para el stitching; con 200 m fusiona 28 y baja a 79.08, aunque puede juntar drones reales cercanos. `altitude` elimina tracks con mediana de `u` > 500 m; el GT está en 3–123 m. Una mejora futura es un suavizado RTS sobre el estado completo, que necesita guardar velocidad y covarianzas de predicción.
 
@@ -474,17 +475,17 @@ La métrica principal interna es **`GOSPA(c=50 m, p=2)`**. Con `c=50`, cada GT n
 
 `python scripts/diagnose_tracking.py` escribe `reports/tracking_diagnostics.csv` y `.json` con GOSPA `c=50`/`c=100`, descomposición, cobertura, duplicados y vida de tracks. La cobertura GT→detección se calcula sobre detecciones crudas, antes del prefiltro. No toca el tracker ni `config.yaml`.
 
-**Baseline actual** (hash `0f3e186e9e6e7886`): prefiltro con `drop_class_norm: [Unknown]`, `min_det_conf: 0.9` y `drop_sensor_types: [cyber]`.
+**Baseline actual**: prefiltro con `drop_class_norm: [Unknown]`, `min_det_conf: 0.9` y `drop_sensor_types: [cyber]`, velocidad reportada al nacer y postfiltro `tube_merge` + `stitch_fragments` + `altitude` + `track_classifier`.
 
 | Grupo | GOSPA c=50 | GOSPA c=100 | Recall c=50 | Falsos c=50 | ID switches |
 |---|---:|---:|---:|---:|---:|
-| S1:I1 | 69.6 | 131.2 | 0.173 | 0.436 | 8 |
-| S2:I2 | 78.1 | 144.6 | 0.171 | 0.520 | 9 |
-| S3:I1 | 84.1 | 157.9 | 0.083 | 0.793 | 28 |
-| S3:I2 | 82.5 | 153.1 | 0.115 | 0.763 | 12 |
-| S3:I3 | 70.4 | 133.9 | 0.125 | 0.776 | 17 |
-| S4:I4 | 89.8 | 167.2 | 0.151 | 0.473 | 9 |
-| **Media** | **79.1** | **148.0** | **0.136** | **0.627** | — |
+| S1:I1 | 70.6 | 131.9 | 0.192 | 0.350 | 6 |
+| S2:I2 | 77.7 | 143.8 | 0.176 | 0.503 | 9 |
+| S3:I1 | 81.7 | 151.2 | 0.096 | 0.732 | 14 |
+| S3:I2 | 82.2 | 152.1 | 0.119 | 0.753 | 10 |
+| S3:I3 | 69.7 | 133.0 | 0.133 | 0.759 | 10 |
+| S4:I4 | 87.4 | 164.4 | 0.169 | 0.380 | 5 |
+| **Media** | **78.2** | **146.1** | **0.147** | **0.579** | — |
 
 La descomposición completa (RMSE, GT/ts, tracks/ts, missed/ts, false/ts) está en `reports/tracking_diagnostics.csv`; no se repite aquí.
 
@@ -495,7 +496,7 @@ La métrica `c=50` es la principal. El baseline a `c=100` queda solo como refere
 - Cobertura GT→detección de posición: 16–39 % a ≤50 m y 28–54 % a ≤100 m; precisión de detección a ≤50 m: 1–14 %. El detalle por grupo está en `reports/tracking_diagnostics.csv`.
 - Cardinalidad: el 95 % del GOSPA es penalización por GT no detectado y tracks falsos; solo el 5 % es error de localización. El 72 % de los tracks no se acerca nunca a ≤50 m de un GT; el 28 % sí.
 - Solo-azimut: 0–88 % del GT tiene un bearing a ≤5°, pero solo 0–5 % tiene ≥2 sensores; la triangulación simultánea no es viable.
-- Tracks: 300 tracks en total (226 en `test`), mediana de vida 10 s; ~99.9 % `coast` y ~0.1 % `confirmed`; no se emiten `tentative`.
+- Tracks: 288 tracks en total (220 en `test`), mediana de vida 10 s; ~99.9 % `coast` y ~0.1 % `confirmed`; no se emiten `tentative`.
 - Líneas verticales: no son sensores direccionales. Son saltos de altitud del radar. Sin prefiltro había 290 tracks con saltos >20 m en 100 ms y 245 de los 275 saltos >50 m eran radar; con el prefiltro actual bajan a 77 tracks y 49 saltos >50 m. El radar tiene 19 % de `|u|>200 m` y máximos >11 km. Los solo-azimut no tocan `u`.
 - Líneas radiales: sí vienen de los sensores direccionales (cámara/acústico/RF). El 40 % de los tracks está a <2° de un sensor solo-azimut; en tracks largos y fantasma sube al 63 % a <5°. Al no observar rango, el track se desliza sobre la visual del sensor.
 - Duplicados: 65 196 copias extra detectadas; el ETL ya las reduce a 161.
@@ -518,13 +519,14 @@ La métrica `c=50` es la principal. El baseline a `c=100` queda solo como refere
 | `min_det_conf=0.9` | 85.44 | 0.084 | 0.804 | mantener como filtro |
 | Drop clase `Unknown` | 80.12 | 0.133 | 0.676 | mantener |
 | Drop `Unknown` + `min_det_conf=0.9` | 79.16 | 0.132 | 0.656 | buena combinación |
-| **Drop `Unknown` + `min_det_conf=0.9` + drop `cyber`** | **78.86** | **0.139** | **0.601** | **baseline actual; postfiltro + latencia + altitud + track_classifier (IDs 58; CV 78.85)** |
+| **Drop `Unknown` + `min_det_conf=0.9` + drop `cyber`** | **78.26** | **0.147** | **0.581** | **baseline anterior; postfiltro + latencia + altitud + track_classifier (IDs 56)** |
 | Drop `Unknown` + drop solo-azimut + `cyber` | 80.15 | 0.147 | 0.653 | similar, más IDs |
 | Solo radar + cyber + other con clase dron | 80.15 | 0.147 | 0.653 | alternativa simple |
 | Postfiltro `tube_merge` r=25–50 m | 79.09 | 0.136 | 0.627 | activo en combinación; solo no cambia GOSPA |
 | Postfiltro `tube_merge` r=200 m | 79.08 | 0.136 | 0.627 | riesgo de fusionar drones reales |
 | Postfiltro `tube_merge` + `stitch_fragments` + `altitude` (activo) | 78.97 | 0.137 | 0.622 | IDs 83→63; 20 componentes buenos, 0 malos, 20 neutros |
 | Postfiltro `track_classifier` (activo, umbral 0.3) | 78.86 | 0.139 | 0.601 | CV 78.85; IDs 63→58; tracks 420→300 |
+| Velocidad reportada al nacer (radar) | **78.22** | **0.147** | **0.579** | **baseline actual; IDs 56→54; tracks test 226→220** |
 | Latencia radar `UXYJ` -3.5 s | 79.04 | 0.137 | 0.625 | mantener |
 | Postfiltro `altitude` (mediana |u| > 500 m) | 78.97 | 0.137 | 0.622 | mantener |
 | Postfiltro combinado `fill_gaps` + `moving_average` + `plausibility` + `tube_merge` | 78.84 | 0.110 | 0.627 | no adoptar: baja recall |
@@ -546,7 +548,7 @@ Probado y revertido: `merge_distance` 15/25/50, `hits_to_confirm` 2/4, `chi2_gat
 - **Evaluación**: no se emiten `tentative`; `coast` se emite hasta `max_coast_s=3`. `_positions` usa `nan_to_num(u=0)`.
 - **Solo-azimut**: en el baseline no inicia tracks. La triangulación simultánea casi nunca es posible (0–5 % de timestamps con ≥2 sensores a ≤5°); la vía probada es tracking temporal con prior de rango, y empeora GOSPA. Sus actualizaciones sí deforman tracks existentes y generan líneas radiales.
 - **Altitud radar**: `u` es la componente más ruidosa; filtrar `|u|>200 m` empeora el GOSPA (87.87) porque también quita detecciones verdaderas. El problema no es solo el filtro, sino el modelo de medida.
-- **Tracks fantasma**: 259 tracks falsos en el baseline actual, con 142 `Fixed Wing` y 117 `Rotary Wing`; los más largos superan 250 s. Son radar con clase dron, no `Unknown`.
+- **Tracks fantasma**: en el baseline anterior quedaban 259 tracks falsos, con 142 `Fixed Wing` y 117 `Rotary Wing`; los más largos superaban 250 s. Son radar con clase dron, no `Unknown`.
 - **Fragmentación de tracks**: `max_coast_s=3` elimina un track tras 3 s sin detección. Si el dron reaparece, se inicia otro track con ID nuevo. En `test:S3:I3` el mismo Heidrun pasa por `id_1` → `id_4` con 44.6 s de hueco; en el baseline también se fragmenta en varios IDs. `merge_distance_m` solo une duplicados simultáneos, no fragmentos secuenciales.
 - **Auditoría GT→track** (tolerancia 0.5 s, 50 m): 15.8 % de muestras GT tienen track, 4.4 % tienen detección pero no track y 79.8 % no tienen detección. Por drones únicos: 30/38 con track, 1 con detección sin track y 7 sin detección. El cuello de botella es cobertura, no iniciación.
 - **S4:I4** es el grupo más difícil: 24 % de cobertura de posición a ≤50 m y 2 % de bearing a ≤5°. Sin otra fuente de datos, no es realista bajarlo a 50 m.
@@ -567,7 +569,7 @@ Probado y revertido: `merge_distance` 15/25/50, `hits_to_confirm` 2/4, `chi2_gat
 
 - Kalman, R. E. (1960). A New Approach to Linear Filtering and Prediction Problems. *Journal of Basic Engineering*, 82(1), 35–45.
 - Rahmathullah, A. S., García-Fernández, Á. F., & Svensson, L. (2017). Generalized Optimal Sub-Pattern Assignment Metric. *20th International Conference on Information Fusion (FUSION)*, 1–8.
-- Bar-Shalom, Y., Li, X.-R., & Kirubarajan, T. (2001). *Estimation with Applications to Tracking and Navigation*. Wiley. Cap. 6: modelo de velocidad constante y ruido de proceso DWNA.
+- Bar-Shalom, Y., Li, X.-R., & Kirubarajan, T. (2001). *Estimation with Applications to Tracking and Navigation*. Wiley. Cap. 6: modelo de velocidad constante y ruido de proceso.
 - Blackman, S. S., & Popoli, R. (1999). *Design and Analysis of Modern Tracking Systems*. Artech House. Cap. 6: filtros y asociación.
 - Särkkä, S. (2013). *Bayesian Filtering and Smoothing*. Cambridge University Press. Cap. 4: discretización del modelo CV; cap. 9: suavizado RTS.
 - ResearchGate. *Single-target state estimation using Kalman filter and RTS smoother*. https://www.researchgate.net/figure/Single-target-state-estimation-using-Kalman-filter-and-RTS-smoother_fig4_320182941
@@ -575,7 +577,7 @@ Probado y revertido: `merge_distance` 15/25/50, `hits_to_confirm` 2/4, `chi2_gat
 ### Estado actual
 
 - **Hecho**: diagnóstico reproducible, dedup natural, filtro de velocidad >90 m/s, `status` en rejilla, calibración de movimiento/gating, no emitir `tentative`, `max_coast_s=3` e iniciación multisensor temporal. Prefiltro configurable por clase, sensor, confianza y altitud.
-- **Baseline**: **78.97** a `c=50` con `drop_class_norm: [Unknown]`, `min_det_conf: 0.9`, `drop_sensor_types: [cyber]`, latencia UXYJ y postfiltro `tube_merge` + `stitch_fragments` + `altitude`; sin prefiltro era 87.76 y con sigmas ajustados a GOSPA 83.78.
+- **Baseline**: **78.22** a `c=50` con `drop_class_norm: [Unknown]`, `min_det_conf: 0.9`, `drop_sensor_types: [cyber]`, latencia UXYJ, velocidad reportada al nacer y postfiltro `tube_merge` + `stitch_fragments` + `altitude` + `track_classifier`; sin prefiltro era 87.76 y con sigmas ajustados a GOSPA 83.78.
 - **Pendiente**: reducir tracks fantasma de radar con clase dron y congelar para `eval`. Solo-azimut ya está probado y descartado como mejora; sus actualizaciones siguen generando líneas radiales.
 
 ## Clasificación
@@ -606,9 +608,9 @@ No hay umbrales mínimos para las métricas que debamos superar, pero los siguie
 
 | Área | Métrica oficial | Peso | Rango típico | Objetivo interno | Baseline actual |
 |---|---|---:|---|---|---|
-| Tracking | GOSPA ($c=50$ m, $p=2$) | 0.4 | 20–100 m | < 50 m | 69.6–89.8 m (media 79.0) |
-| Clasificación | Recall | 0.2 | 0.60–0.90 | > 0.75 | pendiente |
-| Identificación | Recall | 0.1 | 0.50–0.90 | > 0.70 | pendiente |
+| Tracking | GOSPA ($c=50$ m, $p=2$) | 0.4 | 20–100 m | < 50 m | 69.7–87.4 m (media 78.2) |
+| Identificación | Recall | 0.2 | 0.50–0.90 | > 0.70 | pendiente |
+| Clasificación | Recall | 0.1 | 0.60–0.90 | > 0.75 | pendiente |
 | Fusión | Acierto de metadatos | 0.3 | 0.50–0.80 | > 0.70 | pendiente |
 
 Los valores “típicos” son orientativos y dependen del dataset y del umbral de GOSPA. Los criterios internos se fijan con los folds de `test` y se congelan antes de `eval`.
@@ -650,7 +652,7 @@ Criterio: un default se acepta si sale de una medida del dataset, de una cota f�
 - **Prefiltro**: activo en el baseline; quita `Unknown`, `cyber` y detecciones con `det_conf<0.9`. El resto de filtros queda disponible pero desactivado.
 - **Scores de sensor**: `det_conf` y `class_conf` no son fiables por detección; el tipo de sensor y la clase normalizada sí discriminan.
 
-La calibración de `σ` usa `test` (único GT) y no se ajusta con GOSPA; sin prefiltro cuesta 87.76 frente a 83.78 del baseline anterior, aceptado por robustez. Con el prefiltro, la latencia y el postfiltro actuales el baseline es 78.97. Con datos o sensores nuevos hay que recalibrar.
+La calibración de `σ` usa `test` (único GT) y no se ajusta con GOSPA; sin prefiltro cuesta 87.76 frente a 83.78 del baseline anterior, aceptado por robustez. Con el prefiltro, la latencia, la velocidad reportada al nacer y el postfiltro actuales el baseline es 78.22. Con datos o sensores nuevos hay que recalibrar.
 
 ## TODO
 

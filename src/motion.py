@@ -60,11 +60,24 @@ def _constant_velocity(
         _subcfg(cfg, "motion").get("process_noise_mps2", 2.0)
     )
     variance = acceleration * acceleration
-    # Q: ruido DWNA; `max_dt_s` solo recorta Q, no la transición F.
-    Q = variance * np.block(
-        [
-            [(q_step**4 / 4.0) * identity, (q_step**3 / 2.0) * identity],
-            [(q_step**3 / 2.0) * identity, (q_step**2) * identity],
-        ]
+    acceleration_u = float(
+        _subcfg(cfg, "motion").get("process_noise_mps2_u", acceleration)
     )
+    variance_u = acceleration_u * acceleration_u
+    variances = [variance] * state_dim
+    if state_dim >= 3:
+        variances[2] = variance_u
+    noise = np.diag(variances)
+    noise_model = str(_subcfg(cfg, "motion").get("process_noise_model", "dwna"))
+    if noise_model == "cwna":
+        # Q: ruido CWNA continuo; se conserva al partir el intervalo.
+        Q_pos = (q_step**3 / 3.0) * noise
+        Q_cross = (q_step**2 / 2.0) * noise
+        Q_vel = q_step * noise
+    else:
+        # Q: ruido DWNA; `max_dt_s` solo recorta Q, no la transición F.
+        Q_pos = (q_step**4 / 4.0) * noise
+        Q_cross = (q_step**3 / 2.0) * noise
+        Q_vel = (q_step**2) * noise
+    Q = np.block([[Q_pos, Q_cross], [Q_cross, Q_vel]])
     return F, Q
