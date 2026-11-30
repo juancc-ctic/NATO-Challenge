@@ -122,11 +122,7 @@ def _gating_chi2(
             if measurement is None:
                 continue
             # Residuo e innovación para la distancia de Mahalanobis.
-            if (
-                measurement.kind == "bearing"
-                and track_bearing_only is not None
-                and bool(track_bearing_only[i])
-            ):
+            if measurement.kind == "bearing":
                 residual = measurement_residual(measurement)
             else:
                 residual = measurement.z - measurement.H @ state

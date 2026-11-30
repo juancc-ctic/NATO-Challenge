@@ -131,7 +131,7 @@ def update(
     Pertenece a actualización del EKF: calcula innovación, ganancia de Kalman y
     covarianza con la forma de Joseph.
     """
-    if measurement.kind == "bearing" and track.bearing_only:
+    if measurement.kind == "bearing":
         residual = measurement_residual(measurement)
     else:
         residual = measurement.z - measurement.H @ track.state
