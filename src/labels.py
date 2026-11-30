@@ -28,6 +28,7 @@ from src.parsing import json_safe
 
 LABEL_COLUMNS = [
     "row_uid",
+    "flight_id",
     "split_group",
     "sensor_id",
     "sensor_type",
@@ -83,6 +84,7 @@ def drone_table(ground_truth: pd.DataFrame, lcfg: Mapping[str, Any]) -> pd.DataF
                 "height_max_m": h_max,
                 "extent_m": extent,
                 "gt_static": bool((h_max < max_h) and (extent < max_extent)),
+                "flight_id": first.flight_id,
             }
         )
     return pd.DataFrame(rows)
@@ -263,9 +265,9 @@ def label_detections(
         det.loc[use, "label_source"] = source
     det.loc[det.label_source.isin(["track", "serial"]) & (det.label_status == "ambiguous"), "label_status"] = "matched"
 
-    for column, field in (("label_color", "color"), ("label_is_blue", "is_blue"), ("label_model", "model"),
-                          ("label_model_type", "model_type"), ("label_gt_static", "gt_static")):
-        det[column] = det.label_drone_key.map(dinfo[field])
+    for column, field in (("flight_id", "flight_id"), ("label_color", "color"), ("label_is_blue", "is_blue"),
+                            ("label_model", "model"), ("label_model_type", "model_type"), ("label_gt_static", "gt_static")):
+            det[column] = det.label_drone_key.map(dinfo[field])
 
     labels = det[LABEL_COLUMNS].copy()
     tables = _verification(det, drones, pd.DataFrame(sensor_rows), tracks, serials)
