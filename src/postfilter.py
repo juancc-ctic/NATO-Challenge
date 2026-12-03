@@ -56,6 +56,10 @@ def postprocess_tracks(
             output = _plausibility(output, tracker_cfg, grid_ms)
         elif method == "tube_merge":
             output = _tube_merge(output, tracker_cfg)
+        elif method == "shape_merge":
+            output = _shape_merge(output, tracker_cfg)
+        elif method == "small_track_prune":
+            output = _small_track_prune(output, tracker_cfg)
         elif method == "stitch_fragments":
             output = _stitch_fragments(output, tracker_cfg)
         elif method == "altitude":
@@ -283,6 +287,286 @@ def _tube_merge(
     return pd.concat(output, ignore_index=True)[TRACK_COLUMNS]
 
 
+def _resample_positions(
+    times: np.ndarray,
+    positions: np.ndarray,
+    n_points: int,
+) -> np.ndarray:
+    """[postfiltro] Remuestrea un tramo a `n_points` posiciones equiespaciadas."""
+    order = np.argsort(times)
+    times = times[order]
+    positions = positions[order]
+    grid = np.linspace(float(times[0]), float(times[-1]), n_points)
+    return np.stack(
+        [np.interp(grid, times, positions[:, axis]) for axis in range(3)],
+        axis=1,
+    )
+
+
+def _procrustes_rms(left: np.ndarray, right: np.ndarray) -> float:
+    """[postfiltro] RMS tras alinear traslación, rotación y escala (Procrustes)."""
+    left_centered = left - left.mean(axis=0)
+    right_centered = right - right.mean(axis=0)
+    covariance = left_centered.T @ right_centered
+    u, _, vt = np.linalg.svd(covariance)
+    rotation = u @ vt
+    if np.linalg.det(rotation) < 0.0:
+        vt[-1, :] *= -1.0
+        rotation = u @ vt
+    denominator = float(np.sum(left_centered**2))
+    scale = (
+        float(np.sum(right_centered * (left_centered @ rotation.T))) / denominator
+        if denominator > 0.0
+        else 1.0
+    )
+    aligned = scale * (left_centered @ rotation.T)
+    residual = aligned - right_centered
+    return float(np.sqrt(np.mean(np.sum(residual**2, axis=1))))
+
+
+def _dtw_cost(left: np.ndarray, right: np.ndarray, band: int) -> float:
+    """[postfiltro] DTW con banda de Sakoe-Chiba, coste medio por paso."""
+    n_left, n_right = len(left), len(right)
+    infinity = 1.0e18
+    cost = np.full((n_left + 1, n_right + 1), infinity)
+    cost[0, 0] = 0.0
+    band = max(1, int(band))
+    for i in range(1, n_left + 1):
+        start = max(1, i - band)
+        end = min(n_right, i + band)
+        for j in range(start, end + 1):
+            distance = float(np.linalg.norm(left[i - 1] - right[j - 1]))
+            cost[i, j] = distance + min(
+                cost[i - 1, j],
+                cost[i, j - 1],
+                cost[i - 1, j - 1],
+            )
+    return float(cost[n_left, n_right] / max(n_left, n_right))
+
+
+def _gft_descriptor(positions: np.ndarray, neighbors: int = 6) -> np.ndarray | None:
+    """[postfiltro] Firma espectral del grafo kNN de un tramo 3D."""
+    n_points = len(positions)
+    if n_points < 4:
+        return None
+    centered = positions - positions.mean(axis=0)
+    scale = float(np.sqrt(np.mean(np.sum(centered**2, axis=1))))
+    if scale <= 0.0:
+        return None
+    centered = centered / scale
+    distances = np.linalg.norm(centered[:, None, :] - centered[None, :, :], axis=2)
+    weights = np.zeros((n_points, n_points))
+    k = min(max(1, int(neighbors)), n_points - 1)
+    for index in range(n_points):
+        nearest = np.argsort(distances[index])[1 : k + 1]
+        sigma = float(np.median(distances[index, nearest])) + 1.0e-9
+        for other in nearest:
+            weight = float(np.exp(-(distances[index, other] ** 2) / (2.0 * sigma**2)))
+            weights[index, other] = max(weights[index, other], weight)
+            weights[other, index] = weights[index, other]
+    degree = weights.sum(axis=1)
+    inverse = 1.0 / np.sqrt(np.maximum(degree, 1.0e-12))
+    laplacian = np.eye(n_points) - np.diag(inverse) @ weights @ np.diag(inverse)
+    eigenvalues, eigenvectors = np.linalg.eigh(laplacian)
+    features = list(eigenvalues[: min(8, n_points)])
+    for axis in range(3):
+        coefficients = eigenvectors.T @ centered[:, axis]
+        features.extend(np.abs(coefficients[: min(8, n_points)]))
+    descriptor = np.asarray(features, dtype=float)
+    norm = float(np.linalg.norm(descriptor))
+    return descriptor / norm if norm > 0.0 else None
+
+
+def _shape_merge(
+    tracks: pd.DataFrame,
+    tracker_cfg: Mapping[str, Any],
+) -> pd.DataFrame:
+    """[postfiltro] Fusiona tracks solapados con la misma firma de forma.
+
+    Para cada par con solape temporal suficiente, remuestrea el tramo común,
+    lo alinea con Procrustes (traslación, rotación y escala), calcula DTW con
+    banda y compara la firma GFT del grafo kNN. Solo fusiona si las tres
+    distancias quedan por debajo de sus umbrales. Es conservador: nunca sustituye
+    a `tube_merge`, lo complementa para duplicados no co-locados.
+    """
+    shape_cfg = _subcfg(tracker_cfg, "postfilter").get("shape_merge", {}) or {}
+    min_overlap_s = float(shape_cfg.get("min_time_overlap_s", 2.0))
+    min_points = int(shape_cfg.get("min_points", 8))
+    n_points = int(shape_cfg.get("resample_points", 24))
+    max_distance_m = float(shape_cfg.get("max_distance_m", 200.0))
+    max_rms_m = float(shape_cfg.get("procrustes_max_rms_m", 25.0))
+    max_dtw_m = float(shape_cfg.get("dtw_max_cost_m", 30.0))
+    max_gft = float(shape_cfg.get("gft_max_distance", 0.35))
+    dtw_band = int(shape_cfg.get("dtw_band", 6))
+    neighbors = int(shape_cfg.get("gft_neighbors", 6))
+    keep_priority = str(shape_cfg.get("keep", "longest"))
+    output: list[pd.DataFrame] = []
+    for _, group in tracks.groupby("split_group", sort=False):
+        ids = sorted(group["track_id"].astype(str).unique())
+        stats: dict[str, dict[str, Any]] = {}
+        for track_id in ids:
+            track = group[group["track_id"].astype(str) == track_id].sort_values("ts_ms")
+            times = track["ts_ms"].to_numpy(dtype=np.int64)
+            positions = track[["n", "e", "u"]].to_numpy(dtype=float)
+            finite = np.isfinite(positions).all(axis=1)
+            times = times[finite]
+            positions = positions[finite]
+            if len(times) < min_points:
+                continue
+            stats[track_id] = {
+                "times": times,
+                "positions": positions,
+                "t0": int(times.min()),
+                "t1": int(times.max()),
+                "duration": (int(times.max()) - int(times.min())) / 1000.0,
+                "hits": int(track["hits"].max()) if "hits" in track else len(track),
+            }
+        valid_ids = [track_id for track_id in ids if track_id in stats]
+        parent = {track_id: track_id for track_id in valid_ids}
+
+        def find(track_id: str) -> str:
+            while parent[track_id] != track_id:
+                parent[track_id] = parent[parent[track_id]]
+                track_id = parent[track_id]
+            return track_id
+
+        def union(left: str, right: str) -> None:
+            root_left, root_right = find(left), find(right)
+            if root_left != root_right:
+                parent[root_right] = root_left
+
+        for index, left in enumerate(valid_ids):
+            left_stats = stats[left]
+            for right in valid_ids[index + 1 :]:
+                right_stats = stats[right]
+                start = max(left_stats["t0"], right_stats["t0"])
+                end = min(left_stats["t1"], right_stats["t1"])
+                if (end - start) < min_overlap_s * 1000.0:
+                    continue
+                left_mask = (left_stats["times"] >= start) & (left_stats["times"] <= end)
+                right_mask = (right_stats["times"] >= start) & (right_stats["times"] <= end)
+                left_points = left_stats["positions"][left_mask]
+                right_points = right_stats["positions"][right_mask]
+                if len(left_points) < min_points or len(right_points) < min_points:
+                    continue
+                left_resampled = _resample_positions(
+                    left_stats["times"][left_mask], left_points, n_points
+                )
+                right_resampled = _resample_positions(
+                    right_stats["times"][right_mask], right_points, n_points
+                )
+                mean_distance = float(
+                    np.mean(np.linalg.norm(left_resampled - right_resampled, axis=1))
+                )
+                if mean_distance > max_distance_m:
+                    continue
+                procrustes = _procrustes_rms(left_resampled, right_resampled)
+                if procrustes > max_rms_m:
+                    continue
+                left_centered = left_resampled - left_resampled.mean(axis=0)
+                right_centered = right_resampled - right_resampled.mean(axis=0)
+                covariance = left_centered.T @ right_centered
+                u, _, vt = np.linalg.svd(covariance)
+                rotation = u @ vt
+                if np.linalg.det(rotation) < 0.0:
+                    vt[-1, :] *= -1.0
+                    rotation = u @ vt
+                aligned = left_centered @ rotation.T
+                dtw = _dtw_cost(aligned, right_centered, dtw_band)
+                if dtw > max_dtw_m:
+                    continue
+                left_gft = _gft_descriptor(left_resampled, neighbors)
+                right_gft = _gft_descriptor(right_resampled, neighbors)
+                if left_gft is None or right_gft is None:
+                    continue
+                gft_distance = float(np.linalg.norm(left_gft - right_gft))
+                if gft_distance > max_gft:
+                    continue
+                union(left, right)
+        clusters: dict[str, list[str]] = {}
+        for track_id in valid_ids:
+            clusters.setdefault(find(track_id), []).append(track_id)
+        keep_ids: set[str] = {track_id for track_id in ids if track_id not in stats}
+        for members in clusters.values():
+            if len(members) == 1:
+                keep_ids.add(members[0])
+                continue
+            if keep_priority == "hits":
+                best = max(members, key=lambda t: (stats[t]["hits"], stats[t]["duration"]))
+            else:
+                best = max(members, key=lambda t: (stats[t]["duration"], stats[t]["hits"]))
+            keep_ids.add(best)
+        output.append(group[group["track_id"].astype(str).isin(keep_ids)])
+    if not output:
+        return pd.DataFrame(columns=TRACK_COLUMNS)
+    return pd.concat(output, ignore_index=True)[TRACK_COLUMNS]
+
+
+def _small_track_prune(
+    tracks: pd.DataFrame,
+    tracker_cfg: Mapping[str, Any],
+) -> pd.DataFrame:
+    """[postfiltro] Descarta tracks cortos y aislados.
+
+    Un track es corto si la longitud total de su contorno 3D es menor que
+    `min_contour_m`. Solo se descarta si no hay ningún track grande
+    (`contour >= neighbor_min_contour_m`) del mismo `split_group` con algún punto
+    dentro de `neighbor_radius_m`. Así se limpian fragmentos sueltos sin borrar
+    fragmentos cortos que acompañan a un track real.
+    """
+    prune_cfg = _subcfg(tracker_cfg, "postfilter").get("small_track_prune", {}) or {}
+    min_contour = prune_cfg.get("min_contour_m")
+    if min_contour is None:
+        return tracks
+    min_contour = float(min_contour)
+    neighbor_min = float(prune_cfg.get("neighbor_min_contour_m", 0.0))
+    radius = float(prune_cfg.get("neighbor_radius_m", 0.0))
+    min_points = int(prune_cfg.get("min_points", 2))
+    output: list[pd.DataFrame] = []
+    for _, group in tracks.groupby("split_group", sort=False):
+        stats: dict[str, dict[str, Any]] = {}
+        for track_id, track in group.groupby("track_id", sort=False):
+            ordered = track.sort_values("ts_ms")
+            positions = ordered[["n", "e", "u"]].to_numpy(dtype=float)
+            positions = positions[np.isfinite(positions).all(axis=1)]
+            if len(positions) < min_points:
+                stats[str(track_id)] = {"positions": positions, "contour": 0.0}
+                continue
+            steps = np.linalg.norm(np.diff(positions, axis=0), axis=1)
+            contour = float(np.nansum(steps))
+            stats[str(track_id)] = {"positions": positions, "contour": contour}
+        big_ids = [
+            track_id
+            for track_id, item in stats.items()
+            if item["contour"] >= neighbor_min and len(item["positions"]) > 0
+        ]
+        big_trees = {
+            track_id: cKDTree(stats[track_id]["positions"])
+            for track_id in big_ids
+        }
+        keep_ids: set[str] = set()
+        for track_id, item in stats.items():
+            if item["contour"] >= min_contour:
+                keep_ids.add(track_id)
+                continue
+            if not big_ids or radius <= 0.0 or len(item["positions"]) == 0:
+                continue
+            near = False
+            for big_id in big_ids:
+                if big_id == track_id:
+                    continue
+                distances, _ = big_trees[big_id].query(item["positions"])
+                if float(np.min(distances)) <= radius:
+                    near = True
+                    break
+            if near:
+                keep_ids.add(track_id)
+        output.append(group[group["track_id"].astype(str).isin(keep_ids)])
+    if not output:
+        return pd.DataFrame(columns=TRACK_COLUMNS)
+    return pd.concat(output, ignore_index=True)[TRACK_COLUMNS]
+
+
 def _last_hint(track: pd.DataFrame, column: str) -> str | None:
     """[postfiltro] Última pista no vacía de un track, si existe."""
     if column not in track:
@@ -319,6 +603,7 @@ def _stitch_fragments(
     max_heading_diff_deg = float(stitch_cfg.get("max_heading_diff_deg", 60.0))
     max_speed_diff_mps = float(stitch_cfg.get("max_speed_diff_mps", 10.0))
     min_velocity_speed_mps = float(stitch_cfg.get("min_velocity_speed_mps", 1.0))
+    max_predicted_jump_m = float(stitch_cfg.get("max_predicted_jump_m", 0.0))
 
     output: list[pd.DataFrame] = []
     for _, group in tracks.groupby("split_group", sort=False):
@@ -408,12 +693,28 @@ def _stitch_fragments(
                         right_stats["positions"][0] - left_stats["positions"][-1]
                     )
                 )
-                if jump > max_jump_m:
+                left_velocity = velocity(left_stats, at_start=False)
+                right_velocity = velocity(right_stats, at_start=True)
+                predicted_distance = None
+                if use_velocity and left_velocity is not None:
+                    predicted = left_stats["positions"][-1] + left_velocity * gap_s
+                    predicted_distance = float(
+                        np.linalg.norm(right_stats["positions"][0] - predicted)
+                    )
+                # El salto bruto se relaja solo si la predicción es muy buena y
+                # las dos velocidades son fiables. Así no se une un fragmento
+                # lejano aunque su predicción caiga cerca por casualidad.
+                prediction_reliable = (
+                    predicted_distance is not None
+                    and left_velocity is not None
+                    and right_velocity is not None
+                    and max_predicted_jump_m > 0.0
+                    and predicted_distance <= max_predicted_jump_m
+                )
+                if not prediction_reliable and jump > max_jump_m:
                     continue
                 if max_mean_speed_mps > 0 and jump / gap_s > max_mean_speed_mps:
                     continue
-                left_velocity = velocity(left_stats, at_start=False)
-                right_velocity = velocity(right_stats, at_start=True)
                 if left_velocity is not None and right_velocity is not None:
                     left_speed = float(np.linalg.norm(left_velocity))
                     right_speed = float(np.linalg.norm(right_velocity))
@@ -433,13 +734,7 @@ def _stitch_fragments(
                             > max_heading_diff_deg
                         ):
                             continue
-                if use_velocity and left_velocity is not None:
-                    predicted = left_stats["positions"][-1] + left_velocity * gap_s
-                    distance = float(
-                        np.linalg.norm(right_stats["positions"][0] - predicted)
-                    )
-                else:
-                    distance = jump
+                distance = predicted_distance if predicted_distance is not None else jump
                 if distance > max_jump_m:
                     continue
                 candidates[right].append((distance / max(gap_s, 1.0), left))
@@ -509,7 +804,8 @@ def _altitude_filter(
     altitude_cfg = _subcfg(tracker_cfg, "postfilter").get("altitude", {}) or {}
     max_median_alt = altitude_cfg.get("max_median_alt_m")
     max_abs_alt = altitude_cfg.get("max_abs_alt_m")
-    if max_median_alt is None and max_abs_alt is None:
+    min_median_alt = altitude_cfg.get("min_median_alt_m")
+    if max_median_alt is None and max_abs_alt is None and min_median_alt is None:
         return tracks
     keep: list[pd.DataFrame] = []
     for _, track in tracks.groupby(["split_group", "track_id"], sort=False):
@@ -518,9 +814,12 @@ def _altitude_filter(
         if len(values) == 0:
             keep.append(track)
             continue
-        if max_median_alt is not None and float(np.median(np.abs(values))) > float(max_median_alt):
+        median_abs = float(np.median(np.abs(values)))
+        if max_median_alt is not None and median_abs > float(max_median_alt):
             continue
         if max_abs_alt is not None and float(np.max(np.abs(values))) > float(max_abs_alt):
+            continue
+        if min_median_alt is not None and median_abs < float(min_median_alt):
             continue
         keep.append(track)
     if not keep:
