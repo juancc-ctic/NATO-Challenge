@@ -250,7 +250,7 @@ def main() -> None:
         transform=ax_eq.transAxes, fontsize=8.4, color="#111111", va="top",
     )
 
-    fig.text(0.05, 0.985, "shape_merge: Procrustes + DTW + GFT para duplicados no co-locados",
+    fig.text(0.05, 0.985, "shape_merge: Procrustes + DTW + GFT para duplicados desplazados",
              fontsize=18, fontweight="bold", color="#111111", ha="left", va="top")
     fig.text(0.05, 0.945,
              "La ecuación de decisión combina tres distancias; cada una elimina un tipo de ambigüedad.",

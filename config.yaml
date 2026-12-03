@@ -299,7 +299,7 @@ postfilter:
     min_points: 5               # puntos mínimos por track para comparar
     keep: longest               # longest | hits | lower_sigma
 
-  # --- shape_merge: duplicados no co-locados por firma de forma (opcional) ---
+  # --- shape_merge: duplicados desplazados por firma de forma (opcional) ---
   # Disponible pero NO activo en `methods`: en test el GOSPA queda igual y solo
   # fusiona un duplicado en eval. Activar solo con más evidencia.
   shape_merge:

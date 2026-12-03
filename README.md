@@ -399,7 +399,7 @@ Está en `src/postfilter.py` y se configura en el grupo top-level `postfilter:` 
   $$
 - `tube_merge`: fusiona tracks que caen dentro del tubo de otro. Para cada par con solape temporal ≥ `min_time_overlap_s`, aproxima el tubo por esferas de radio `radius_m` en los puntos de la rejilla y calcula la fracción del track corto que queda dentro del otro. Si supera `min_overlap_ratio`, se consideran el mismo y se conserva uno según `keep` (`longest`, `hits` o `lower_sigma`).
 - `small_track_prune`: descarta tracks con longitud de contorno 3D menor que `min_contour_m` si no hay ningún track grande (`contorno ≥ neighbor_min_contour_m`) del mismo `split_group` a ≤ `neighbor_radius_m`. Limpia fragmentos cortos y aislados sin borrar los que acompañan a un track real.
-- `shape_merge` (opcional, no activo): complementa a `tube_merge` para duplicados no co-locados. Remuestrea el solape, alinea con Procrustes (traslación, rotación y escala), mide DTW con banda y compara la firma GFT del grafo kNN; solo fusiona si las tres distancias pasan sus umbrales.
+- `shape_merge` (opcional, no activo): complementa a `tube_merge` para duplicados desplazados. Remuestrea el solape, alinea con Procrustes (traslación, rotación y escala), mide DTW con banda y compara la firma GFT del grafo kNN; solo fusiona si las tres distancias pasan sus umbrales.
 - `stitch_fragments`: une fragmentos **secuenciales** del mismo objeto. Si un track termina y otro empieza después con un hueco ≤ `max_gap_s`, un salto ≤ `max_jump_m`, una velocidad media implícita ≤ `max_mean_speed_mps` y la misma clase/serial, reetiqueta el fragmento nuevo con el ID del fragmento más antiguo. No interpola posiciones ni rellena el hueco. Si la predicción de velocidad es fiable y cae a ≤ `max_predicted_jump_m`, se ignora el salto bruto: así se une el caso de `S4:I4` sin abrir la puerta a saltos lejanos.
 - `altitude`: descarta el track completo si su altitud mediana supera `max_median_alt_m`, si su altitud máxima supera `max_abs_alt_m` o si su mediana de `|u|` baja de `min_median_alt_m`. El GT de test está entre 3 y 438 m; 15 m elimina clutter de suelo sin quitar tracks reales y 500 m elimina los saltos verticales del radar.
 - `track_classifier`: puntúa cada track como real/falso con una regresión logística sobre features agregadas (hits, misses, edad, duración, estado, clase, altitud, velocidad, covarianza y huecos) y elimina los de probabilidad baja. No asigna clase ni identidad: mantiene el `track_id` anónimo.
@@ -422,7 +422,7 @@ Está en `src/postfilter.py` y se configura en el grupo top-level `postfilter:` 
 
 ![shape_merge: Procrustes + DTW + GFT para decidir si dos tracks solapados son el mismo objeto](assets/shape_merge.png)
 
-`shape_merge` es un paso **opcional** que complementa a `tube_merge` para duplicados no co-locados. Para cada par con solape temporal, remuestrea el tramo común, lo alinea con Procrustes (traslación, rotación y escala), mide el coste DTW con banda y compara la firma GFT del grafo kNN. Solo fusiona si las tres distancias quedan por debajo de `procrustes_max_rms_m`, `dtw_max_cost_m` y `gft_max_distance`. No está activo en `methods`: en `test` el GOSPA queda igual (77.19) y solo fusiona un duplicado en `eval`, así que se deja disponible para probarlo por iteración.
+`shape_merge` es un paso **opcional** que complementa a `tube_merge` para duplicados desplazados. Para cada par con solape temporal, remuestrea el tramo común, lo alinea con Procrustes (traslación, rotación y escala), mide el coste DTW con banda y compara la firma GFT del grafo kNN. Solo fusiona si las tres distancias quedan por debajo de `procrustes_max_rms_m`, `dtw_max_cost_m` y `gft_max_distance`. No está activo en `methods`: en `test` el GOSPA queda igual (77.19) y solo fusiona un duplicado en `eval`, así que se deja disponible para probarlo por iteración.
 
 #### stitch_fragments
 
@@ -509,7 +509,7 @@ La métrica principal interna es **`GOSPA(c=50 m, p=2)`**. Con `c=50`, cada GT n
 
 `python scripts/diagnose_tracking.py` escribe `reports/tracking_diagnostics.csv` y `.json` con GOSPA `c=50`/`c=100`, descomposición, cobertura, duplicados y vida de tracks. La cobertura GT→detección se calcula sobre detecciones crudas, antes del prefiltro. No toca el tracker ni `config.yaml`.
 
-**Baseline actual**: prefiltro con `drop_class_norm: [Unknown]`, `min_det_conf: 0.9` y `drop_sensor_types: [cyber]`, velocidad reportada al nacer y postfiltro `tube_merge` + `stitch_fragments` + `small_track_prune` + `altitude` + `track_classifier`.
+**Baseline congelado** (tag `baseline-77.19`): prefiltro con `drop_class_norm: [Unknown]`, `min_det_conf: 0.9` y `drop_sensor_types: [cyber]`, velocidad reportada al nacer y postfiltro `tube_merge` + `stitch_fragments` + `small_track_prune` + `altitude` + `track_classifier`.
 
 | Grupo | GOSPA c=50 | GOSPA c=100 | Recall c=50 | Falsos c=50 | ID switches |
 |---|---:|---:|---:|---:|---:|
