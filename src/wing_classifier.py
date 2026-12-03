@@ -747,14 +747,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--gt",
         type=Path,
-        default=Path("data/processed/ground_truth.parquet"),
+        default=Path("data/interim/ground_truth.parquet"),
         help="Ruta al parquet de ground truth.",
     )
     parser.add_argument(
         "--config",
         type=Path,
-        default=Path("Config.yaml"),
-        help="Ruta a Config.yaml con el bloque `model_types`.",
+        default=Path("config.yaml"),
+        help="Ruta a config.yaml con el bloque `model_types`.",
     )
     parser.add_argument("--window-sec", type=float, default=30.0, help="Duración de ventana (s).")
     parser.add_argument("--stride-sec", type=float, default=30.0, help="Paso entre ventanas (s).")
