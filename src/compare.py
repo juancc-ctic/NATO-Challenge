@@ -220,8 +220,9 @@ def detections_vs_tracks(detections: pd.DataFrame, tracks: pd.DataFrame, cfg: An
 
     Devuelve, alineado con el índice de `detections`: `mode` ("pos" | "brg" | None),
     `err` (m o °, al track más cercano; NaN si no hay tracks en ese instante),
-    `gate`, `near` (True si hay un track dentro de la puerta) y `no_tracks`
-    (True si en ese instante no había ningún track activo).
+    `gate`, `near` (True si hay un track dentro de la puerta), `no_tracks`
+    (True si en ese instante no había ningún track activo) y `track` (id del track más
+    cercano; sirve para saber qué sensores "ven" cada track).
     """
     from src.labels import _sensor_mode  # mismas reglas que el etiquetado
 
@@ -232,7 +233,7 @@ def detections_vs_tracks(detections: pd.DataFrame, tracks: pd.DataFrame, cfg: An
     det["pn"] = det["n"].where(det["has_position"], det["raw_n"])
     det["pe"] = det["e"].where(det["has_position"], det["raw_e"])
     out = pd.DataFrame(index=det.index, data={"mode": None, "err": np.nan, "gate": np.nan,
-                                              "near": False, "no_tracks": True})
+                                              "near": False, "no_tracks": True, "track": None})
     if det.empty:
         return out
     tr = tracks[["ts_ms", "track_id", "n", "e"]].rename(columns={"ts_ms": "snap", "n": "tn", "e": "te"})
@@ -257,9 +258,11 @@ def detections_vs_tracks(detections: pd.DataFrame, tracks: pd.DataFrame, cfg: An
         else:
             expected = np.degrees(np.arctan2(m["te"] - m["sensor_e"], m["tn"] - m["sensor_n"]))
             m["err"] = np.abs(angle_difference_deg(m["az_deg"].to_numpy(), expected.to_numpy()))
-        best = m.groupby("index")["err"].min()
+        best_rows = m.loc[m.groupby("index")["err"].idxmin()]
+        best = best_rows.set_index("index")["err"]
         out.loc[best.index, "err"] = best
         out.loc[best.index, "near"] = best <= gate
+        out.loc[best.index, "track"] = best_rows.set_index("index")["track_id"].astype(str)
     return out
 
 

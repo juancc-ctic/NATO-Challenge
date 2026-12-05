@@ -71,6 +71,7 @@ class Run:
     durations: pd.Series = field(default_factory=pd.Series)  # duración de cada track (s)
     orphans: pd.DataFrame = field(default_factory=pd.DataFrame)  # detecciones sin track cerca, coords del visor
     orphan_stats: pd.DataFrame = field(default_factory=pd.DataFrame)  # resumen por sensor
+    seen_by: dict = field(default_factory=dict)  # track_id -> "D·NYTF 120 · D·LJJX 40" (sensores que lo ven)
     # Rellenados por prepare_for_playback (una vez al cargar) para que cada frame solo corte:
     groups: dict | None = None              # track_id -> filas del track ordenadas por ts (+ hover)
     color_idx: dict = field(default_factory=dict)  # track_id -> índice en TRACK_COLORS
@@ -101,14 +102,39 @@ def _to_view(frame: pd.DataFrame, ds, t0: pd.Timestamp) -> pd.DataFrame:
     return out
 
 
+def sensor_short(sensor_id) -> str:
+    """'Delta_NYTF' -> 'D·NYTF' (Charlie/Delta tienen nodos con el mismo nombre)."""
+    site, _, node = str(sensor_id).partition("_")
+    return f"{site[:1]}·{node}" if node else str(sensor_id)
+
+
+def _seen_by(d) -> dict:
+    """track_id -> texto 'D·NYTF 120 · D·LJJX 40': detecciones de cada sensor dentro de su puerta.
+
+    El tracker no guarda qué sensores alimentan cada track; esto lo deduce con las mismas
+    puertas que el etiquetado. Es "qué sensores lo ven", no la asociación exacta del tracker.
+    """
+    near = d[d["near"] & d["track"].notna()]
+    if near.empty:
+        return {}
+    counts = near.groupby(["track", "sensor_id"]).size().reset_index(name="n")
+    out = {}
+    for tid, g in counts.groupby("track"):
+        g = g.sort_values("n", ascending=False)
+        out[str(tid)] = " · ".join(f"{sensor_short(r.sensor_id)} {r.n}" for r in g.itertuples())
+    return out
+
+
 def _orphans(dets, tracks, cfg, real, precision, ds, t0):
-    """Detecciones sin ningún track cerca (con los tracks completos, a 100 ms) y resumen por sensor."""
+    """Detecciones sin ningún track cerca (con los tracks completos, a 100 ms), resumen por sensor
+    y qué sensores ven cada track."""
     if dets is None or dets.empty:
-        return pd.DataFrame(), pd.DataFrame()
+        return pd.DataFrame(), pd.DataFrame(), {}
     near = detections_vs_tracks(dets, tracks, cfg)
     d = dets.join(near)
     d = d[d["mode"].notna()].copy()
     d["real"] = d["row_uid"].map(real).fillna(False).astype(bool) if real is not None else False
+    seen = _seen_by(d)
     rows = []
     for sid, g in d.groupby("sensor_id"):
         r = {"Sensor": str(sid).replace("_", " "), "Tipo": str(g.sensor_type.iloc[0]), "Detecciones": len(g),
@@ -129,7 +155,7 @@ def _orphans(dets, tracks, cfg, real, precision, ds, t0):
         o["alt_m"] = o["alt_m"].fillna(o["raw_alt_m"])
         o = o[o.lat.notna() & o.lon.notna()]
         o = _to_view(o, ds, t0)
-    return o, stats
+    return o, stats, seen
 
 
 def _load_run(name, path, group, origins, gt, ds, t0, cfg, dets=None, real=None, precision=None) -> Run:
@@ -137,8 +163,8 @@ def _load_run(name, path, group, origins, gt, ds, t0, cfg, dets=None, real=None,
     tracks = tracks[tracks.split_group == group].copy()
     tracks["track_id"] = tracks.track_id.astype(str)
     compare = run_compare(tracks, gt, cfg) if len(gt) and len(tracks) else {}
-    orphans, orphan_stats = (_orphans(dets, tracks, cfg, real, precision or {}, ds, t0)
-                             if len(tracks) else (pd.DataFrame(), pd.DataFrame()))
+    orphans, orphan_stats, seen = (_orphans(dets, tracks, cfg, real, precision or {}, ds, t0)
+                                   if len(tracks) else (pd.DataFrame(), pd.DataFrame(), {}))
     durations = (tracks.groupby("track_id").ts_ms.agg(lambda x: x.max() - x.min()) / 1000.0) if len(tracks)         else pd.Series(dtype=float)
     # Para dibujar basta 1 punto por segundo y track.
     tracks["sec"] = tracks.ts_ms // 1000
@@ -147,7 +173,7 @@ def _load_run(name, path, group, origins, gt, ds, t0, cfg, dets=None, real=None,
     ids = sorted(draw.track_id.unique())
     colors = {tid: TRACK_COLORS[i % len(TRACK_COLORS)] for i, tid in enumerate(ids)}
     return Run(name=name, tracks=draw, colors=colors, compare=compare, durations=durations,
-               orphans=orphans, orphan_stats=orphan_stats)
+               orphans=orphans, orphan_stats=orphan_stats, seen_by=seen)
 
 
 def load_run_frame(name, tracks, group, origins, gt, ds, t0, cfg) -> Run:
@@ -278,8 +304,12 @@ def prepare_for_playback(layer):
             hint = g["sensor_class_hint"] if "sensor_class_hint" in g.columns else g["classification"]
             sigma = np.sqrt(np.clip(g.C_nn.to_numpy() + g.C_ee.to_numpy(), 0, None)).round(1)
             # Sin HTML en el dato (el JSON lo escapa y pesa el triple); la plantilla pone el formato.
-            g["hover"] = (hint.fillna("Unknown").astype(str) + " · 1σ horizontal " + sigma.astype(str) + " m").to_numpy()
+            # "Pista sensor" solo si el tracker la da (Unknown no aporta nada en el hover).
+            h = hint.fillna("Unknown").astype(str)
+            pista = ("Pista sensor: " + h + " · ").where(~h.str.lower().isin(["unknown", "none", "nan", ""]), "")
+            g["hover"] = (pista + "1σ horizontal " + sigma.astype(str) + " m").to_numpy()
             g["hover_id"] = str(tid)
+            g["seen"] = run.seen_by.get(str(tid), "ningún sensor dentro de la puerta")
             groups[tid] = g
         run.groups = groups
         run.color_idx = {tid: TRACK_COLORS.index(c) if c in TRACK_COLORS else 0 for tid, c in run.colors.items()}
@@ -425,7 +455,7 @@ def track_traces(go, layer: TrackLayer, run_name: str, t_now: float, t_lo: float
     zf = lambda v: np.minimum(np.nan_to_num(np.asarray(v, dtype=float), nan=0.0), z_max)
 
     if "tracks" in opts:
-        xs, ys, zs, cv, tx, tid_l, tt = [], [], [], [], [], [], []
+        xs, ys, zs, cv, tx, tid_l, tt, sb = [], [], [], [], [], [], [], []
         mx, my, mz, mc, mt, mg = [], [], [], [], [], []
         for tid, g in active:
             k = run.color_idx.get(tid, 0) + 0.5
@@ -436,14 +466,16 @@ def track_traces(go, layer: TrackLayer, run_name: str, t_now: float, t_lo: float
             hv, hid = g.hover.to_numpy(), g.hover_id.to_numpy()
             tx.append(np.where(di >= 0, hv[np.clip(di, 0, None)], ""))
             tid_l.append(np.where(di >= 0, hid[np.clip(di, 0, None)], ""))
+            sb.append(np.where(di >= 0, g.seen.iat[0], ""))
             mx.append(g.ve.to_numpy()); my.append(g.vn.to_numpy()); mz.append(z)
             mc.append(np.full(len(g), run.colors[tid], dtype=object)); mt.append(g.ts.to_numpy())
             mg.append(np.full(len(g), gidx[tid]))
         traces.append(go.Scatter3d(
             x=cat(xs), y=cat(ys), z=cat(zs), mode="lines", showlegend=False, name="Tracks", legendgroup="tracks",
             line=dict(color=cat(cv), colorscale=TRACK_SCALE, cmin=0, cmax=len(TRACK_COLORS), width=3),
-            text=cat(tid_l, object), hovertext=cat(tx, object), connectgaps=False,
-            hovertemplate="<b>Track estimado %{text}</b><br>Pista sensor: %{hovertext}<extra></extra>",
+            text=cat(tid_l, object), hovertext=cat(tx, object), customdata=cat(sb, object), connectgaps=False,
+            hovertemplate=("<b>Track estimado %{text}</b><br>%{hovertext}"
+                           "<br>Visto por: %{customdata}<extra></extra>"),
             _t=cat(tt), _m="win"))
         traces.append(go.Scatter3d(
             x=cat(mx), y=cat(my), z=cat(mz), mode="markers",

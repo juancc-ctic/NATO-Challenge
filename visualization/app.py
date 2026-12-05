@@ -153,6 +153,18 @@ YR = [-1000.0, 1000.0]
 MARGIN = 700
 
 
+# Un color por sensor (lista, mini-mapa, rombo de posición y modo "Color por sensor"). 16 colores
+# distinguibles en fondo oscuro, sin rojo/azul puros (reservados a los drones).
+# Orden pensado para que sensores vecinos en la lista (y el mismo nodo en Charlie/Delta) no se parezcan.
+SENSOR_PALETTE = ["#f2d33c", "#5ee36a", "#b98cff", "#1fd1b5", "#e04dff", "#ff9f1c", "#00bbf9", "#c6d84a",
+                  "#eeeeee", "#d2b48c", "#ff7eb6", "#9b5de5", "#94a3b8", "#a3e635", "#ffd6a0", "#80ffd4"]
+
+
+def _short(s):
+    """'Delta · EGOI · RADAR' -> 'D·EGOI'."""
+    return f"{s.key.split(' · ')[0][:1]}·{s.node}"
+
+
 def _sensor_hover(s):
     """Texto del hover de cada detección, calculado una vez al cargar (no en cada frame).
 
@@ -195,7 +207,7 @@ def _refresh_globals():
             _c_idx += 1
 
     for i, s in enumerate(DS.sensors.values()):
-        s.color = SENSOR_COLORS[i % len(SENSOR_COLORS)]
+        s.color = SENSOR_PALETTE[i % len(SENSOR_PALETTE)]
         s.symbol = SENSOR_SYMBOLS[i % len(SENSOR_SYMBOLS)]
         s.df["ts"] = (s.df["t"] - T0).dt.total_seconds()
         # Ordenado por tiempo: cada frame corta con searchsorted en vez de filtrar todo el DataFrame.
@@ -324,6 +336,12 @@ def build_figure(t_now, sensors_on, drones_on, opts, color_mode, min_conf, ray_l
                 legendgroup=f"cls_{cls_name}",
                 marker=dict(size=8, color=c_col, symbol="circle", opacity=0.35 if is_unk else 0.9),
                 hoverinfo="skip", showlegend=True))
+    elif color_mode == "bysensor":
+        for key in sensors_on:
+            s = DS.sensors[key]
+            fig.add_trace(FG.Scatter3d(
+                x=[None], y=[None], z=[None], mode="markers", name=f"{_short(s)}", legendgroup=f"cls_{s.key}",
+                marker=dict(size=8, color=s.color, symbol="circle"), hoverinfo="skip", showlegend=True))
 
     # Detecciones: una traza por clase (todas los sensores juntos) en vez de una por sensor y clase.
     # Plotly 3D redibuja mucho más rápido pocas trazas grandes que muchas pequeñas.
@@ -337,13 +355,21 @@ def build_figure(t_now, sensors_on, drones_on, opts, color_mode, min_conf, ray_l
             d = d[d[zc] <= z_max]
         if d.empty:
             continue
-        for cls_name, d_cls in d.groupby("cls", sort=False):
-            parts.setdefault(str(cls_name), []).append((s, d_cls))
+        if color_mode == "bysensor":
+            # Color por sensor: una traza por sensor, en su color (el mismo de la lista y del mini-mapa).
+            parts.setdefault(s.key, []).append((s, d))
+        else:
+            for cls_name, d_cls in d.groupby("cls", sort=False):
+                parts.setdefault(str(cls_name), []).append((s, d_cls))
 
     for cls_name in sorted(parts):
-        is_unk = cls_name.strip().lower() in ("unknown", "desconocido", "unk", "none", "")
-        c_color = CLASS_COLORS.get(cls_name, "#555d66")
-        scale = _intensity_scale(c_color, floor=0.08 if is_unk else 0.18) if color_mode == "sensor" else CONF_SCALE
+        if color_mode == "bysensor":
+            is_unk = False
+            scale = _intensity_scale(DS.sensors[cls_name].color, floor=0.18)
+        else:
+            is_unk = cls_name.strip().lower() in ("unknown", "desconocido", "unk", "none", "")
+            c_color = CLASS_COLORS.get(cls_name, "#555d66")
+            scale = _intensity_scale(c_color, floor=0.08 if is_unk else 0.18) if color_mode == "sensor" else CONF_SCALE
         xs_l, ys_l, zs_l, conf_l, txt_l, txt2_l, ts_l, rays = [], [], [], [], [], [], [], []
         for s, d_cls in parts[cls_name]:
             if s.bearing_only:
@@ -368,7 +394,7 @@ def build_figure(t_now, sensors_on, drones_on, opts, color_mode, min_conf, ray_l
         marker = dict(color=conf, colorscale=scale, cmin=0, cmax=1, symbol="circle", showscale=False,
                       size=(2 + 4.5 * conf) if size_by_conf else 3.5, line=dict(width=0),
                       opacity=0.35 if is_unk else 0.9)
-        if color_mode != "sensor" and not global_scale_drawn:
+        if color_mode == "global" and not global_scale_drawn:
             marker.update(showscale=True, colorbar=dict(
                 title=dict(text="Confianza", font=dict(color=TEXT)), tickfont=dict(color=TEXT), len=0.4,
                 x=0.995, xanchor="right", y=0.99, yanchor="top", thickness=14))
@@ -395,7 +421,7 @@ def build_figure(t_now, sensors_on, drones_on, opts, color_mode, min_conf, ray_l
         fig.add_trace(FG.Scatter3d(
             x=[s.pos_e for s in ss], y=[s.pos_n for s in ss],
             z=[s.pos_z_agl if use_agl else s.pos_z_raw for s in ss], mode="markers",
-            marker=dict(size=6, color="#8a97a3", symbol="diamond", line=dict(color="#000", width=1)),
+            marker=dict(size=6, color=[s.color for s in ss], symbol="diamond", line=dict(color="#000", width=1)),
             name="Sensores", showlegend=False, meta="sensor_pos",
             text=[f"<b>Sensor {s.key}</b><br>{s.file}<br>Confianza usada: {s.conf_source}<br>{s.z_note}" for s in ss],
             hovertemplate="%{text}<extra></extra>"))
@@ -492,8 +518,9 @@ def upload_box(title, hint):
 
 
 def _get_sensor_options():
-    return [{"label": html.Span([html.Span(s.key), html.Span(f"  {len(s.df)}" + (" · marcación" if s.bearing_only else ""), className="sub", style={"fontSize": "11px"})]),
-            "value": k} for k, s in DS.sensors.items()]
+    # Punto de color del sensor: el mismo en el mini-mapa, en su rombo del 3D y en "Color por sensor".
+    return [{"label": swatch(s.color, s.key, f"{len(s.df)}" + (" · marcación" if s.bearing_only else "")),
+             "value": k} for k, s in DS.sensors.items()]
 
 def _get_drone_options():
     return [{"label": swatch(d.color, d.key, f"{d.df['t'].min():%H:%M:%S}–{d.df['t'].max():%H:%M:%S}"),
@@ -507,6 +534,81 @@ def _sensors_checklist():
     with_tracks = LAYER is not None and LAYER.runs
     return dcc.Checklist(id="sensors", options=_get_sensor_options(),
                          value=[] if with_tracks else list(DS.sensors.keys()))
+
+
+def _sensor_map():
+    """Mini-mapa cenital: dónde está cada sensor y en qué zona detecta, en el color de su punto de la lista.
+
+    Una traza por sensor y papel (detecciones / abanico de rumbos / posición) con meta = {k, c, r}: el
+    navegador las colorea según estén activas, resalta la que se señala en la lista y pone las etiquetas.
+    Detecciones con posición: una muestra (≤ 300 por sensor). Solo rumbo: abanico de ≤ 60 rayos.
+    Clic en una detección o en el rombo de un sensor lo activa o desactiva.
+    """
+    rng = np.random.default_rng(0)
+    data = []
+    for k, s in DS.sensors.items():
+        d = s.df
+        meta = {"k": k, "c": s.color}
+        if s.bearing_only and "az" in d and np.isfinite(s.pos_e):
+            az = np.radians(d["az"].dropna().to_numpy())
+            if len(az) > 60:
+                az = rng.choice(az, 60, replace=False)
+            L = 1500.0
+            xs = np.column_stack([np.full(len(az), s.pos_e), s.pos_e + L * np.sin(az), np.full(len(az), np.nan)]).ravel()
+            ys = np.column_stack([np.full(len(az), s.pos_n), s.pos_n + L * np.cos(az), np.full(len(az), np.nan)]).ravel()
+            data.append(go.Scatter(x=xs.round(0), y=ys.round(0), mode="lines", line=dict(color=s.color, width=0.6),
+                                   opacity=0.15, hoverinfo="skip", showlegend=False, meta=dict(meta, r="fan")))
+        elif {"e", "n"} <= set(d.columns):
+            p = d[np.hypot(d["e"], d["n"]) < 6000]
+            if len(p) > 300:
+                p = p.iloc[rng.choice(len(p), 300, replace=False)]
+            data.append(go.Scattergl(
+                x=p["e"], y=p["n"], mode="markers", marker=dict(size=3, color=s.color), opacity=0.15,
+                customdata=np.full(len(p), k), name=_short(s), meta=dict(meta, r="det"),
+                hovertemplate=f"<b>{s.key}</b><br>{len(d)} detecciones<br>(clic: activar/desactivar)<extra></extra>"))
+    # Posiciones: un rombo por sensor. Etiquetas: los sensores a < 350 m comparten una lista (están casi todos
+    # juntos y si no se pisan). En pequeño solo se ve la del sensor señalado; maximizado, todas.
+    groups = []
+    for k, s in DS.sensors.items():
+        if np.isfinite(s.pos_e) and np.isfinite(s.pos_n):
+            data.append(go.Scatter(
+                x=[s.pos_e], y=[s.pos_n], mode="markers", customdata=[k], meta=dict(k=k, c=s.color, r="pos"),
+                marker=dict(size=9, color=s.color, symbol="diamond", line=dict(color="#000", width=1)),
+                hovertemplate=f"<b>{s.key}</b><br>posición del sensor<br>(clic: activar/desactivar)<extra></extra>",
+                showlegend=False))
+            item = (s.pos_e, s.pos_n, [k, _short(s), s.color])
+            for grp in groups:      # se une al primer grupo cuyo centro esté a < 350 m
+                if np.hypot(np.mean([v[0] for v in grp]) - s.pos_e, np.mean([v[1] for v in grp]) - s.pos_n) < 350:
+                    grp.append(item)
+                    break
+            else:
+                groups.append([item])
+    if groups:
+        g = groups
+        data.append(go.Scatter(
+            x=[np.mean([v[0] for v in it]) for it in g], y=[np.mean([v[1] for v in it]) for it in g],
+            mode="text", text=[""] * len(g), textposition="middle right", textfont=dict(size=11),
+            hoverinfo="skip", showlegend=False, meta=dict(r="lbl", items=[[v[2] for v in it] for it in g])))
+    ax = dict(showgrid=False, zeroline=False, showticklabels=False, range=XR)
+    fig = go.Figure(data=data)
+    # Sin height fijo: el div manda (210 px en el panel, casi toda la pantalla maximizado).
+    fig.update_layout(margin=dict(l=0, r=0, t=0, b=0), paper_bgcolor=PANEL, plot_bgcolor=BG,
+                      showlegend=False, dragmode=False, hovermode="closest", meta={"xr": XR, "yr": YR},
+                      xaxis=ax, yaxis=dict(ax, range=YR, scaleanchor="x", scaleratio=1))
+    return html.Div(className="smap-box", id="smap-box", children=[
+        html.Button("⤢", id="smap-max", n_clicks=0, className="smap-max", title="Maximizar / cerrar (Esc)"),
+        dcc.Graph(id="sensor-map", figure=fig, config={"displayModeBar": False, "doubleClick": "reset"},
+                  style={"height": "100%"}),
+    ])
+
+
+def _sensors_block():
+    """Mini-mapa + lista de sensores (se regenera entero al cambiar de iteración)."""
+    return [html.Div("Mini-mapa (vista cenital, norte arriba): en color los sensores activos, en gris los "
+                     "demás. Clic en un sensor para activarlo/desactivarlo; al pasar el ratón por la lista se "
+                     "resalta su zona. ⤢ para verlo en grande.", className="help",
+                     style={"marginBottom": "4px"}),
+            _sensor_map(), _sensors_checklist()]
 
 
 def _drones_checklist():
@@ -718,6 +820,13 @@ app.index_string = app.index_string.replace("</head>", f"""
  .bottom-toggle {{ background:{PANEL}; color:{MUTED}; border:none; border-bottom:1px solid #24303a; text-align:left;
                    padding:4px 18px; font-size:12px; cursor:pointer; }}
  .bottom-toggle:hover {{ color:{TEXT}; }}
+ .smap-box {{ position:relative; height:210px; margin-bottom:6px; border-radius:6px; overflow:hidden; }}
+ .smap-box.max {{ position:fixed; inset:5vh 6vw; height:auto; z-index:3000; border:1px solid #33414d;
+                  box-shadow:0 0 0 100vmax rgba(0,0,0,.65); }}
+ .smap-max {{ position:absolute; top:4px; right:4px; z-index:10; background:#24303acc; color:{TEXT};
+              border:1px solid #33414d; border-radius:4px; font-size:14px; line-height:1; padding:3px 6px; cursor:pointer; }}
+ .smap-max:hover {{ background:#33414d; }}
+ #sensors label.smap-hl {{ background:#24303a; border-radius:4px; }}
  .tbl {{ border-collapse:collapse; font-size:12px; margin:4px 0 12px; font-variant-numeric:tabular-nums; }}
  .tbl th, .tbl td {{ padding:4px 10px; border-bottom:1px solid #24303a; text-align:right; white-space:nowrap; }}
  .tbl th:first-child, .tbl td:first-child {{ text-align:left; }}
@@ -777,7 +886,7 @@ def serve_layout():
                     html.Div("Durante el Play (para que vaya fluido): todo lo de los últimos 30 s y una muestra de lo anterior, en el color de su clase. Al pausar se ven todas, con su intensidad por confianza.",
                              className="help", style={"marginBottom": "4px"})
                     if LAYER is not None and LAYER.runs else None,
-                    html.Div(_sensors_checklist(), id="sensors-wrap")),
+                    html.Div(_sensors_block(), id="sensors-wrap")),
 
             section("Trayectorias de drones",
                     html.Div([html.Span("todos", id="d-all", className="mini"),
@@ -794,6 +903,7 @@ def serve_layout():
             section("Codificación de la confianza",
                     dcc.RadioItems(id="color-mode", value="sensor", options=[
                         {"label": "Color por clase · intensidad = confianza", "value": "sensor"},
+                        {"label": "Color por sensor · intensidad = confianza", "value": "bysensor"},
                         {"label": "Escala global (rojo→verde)", "value": "global"}]),
                     dcc.Checklist(id="opts", value=["rays", "sensor_pos", "size_conf", "agl"], options=[
                         {"label": "Tamaño del punto ∝ confianza", "value": "size_conf"},
@@ -865,6 +975,8 @@ def serve_layout():
         dcc.Store(id="cmp-now"),
         dcc.Store(id="scene"),  # escena completa del 3D (todo el periodo); el navegador la recorta por tiempo
         dcc.Store(id="bottom-dummy"),
+        dcc.Store(id="smap-dummy"),
+        dcc.Store(id="smap-dummy2"),
         dcc.Store(id="graph3d-dummy"),
         # Se incrementa al cambiar de iteración: los callbacks que dependen de los datos esperan a la recarga.
         dcc.Store(id="iter-version", data=0),
@@ -881,6 +993,20 @@ app.layout = serve_layout
               prevent_initial_call=True)
 def _sensors_all_none(_a, _b):
     return list(DS.sensors.keys()) if ctx.triggered_id == "s-all" else []
+
+
+@app.callback(Output("sensors", "value", allow_duplicate=True), Input("sensor-map", "clickData"),
+              State("sensors", "value"), prevent_initial_call=True)
+def _sensor_map_click(click, current):
+    """Clic en el mini-mapa: activa o desactiva el sensor del punto pulsado."""
+    try:
+        key = click["points"][0]["customdata"]
+    except (TypeError, KeyError, IndexError):
+        return no_update
+    if key not in DS.sensors:
+        return no_update
+    current = list(current or [])
+    return [k for k in current if k != key] if key in current else current + [key]
 
 
 @app.callback(Output("drones", "value"), Input("d-all", "n_clicks"), Input("d-none", "n_clicks"),
@@ -1154,6 +1280,107 @@ def _update_cmp(run_name, _version, t):
 
 app.clientside_callback(
     """
+    function(active, _fig) {
+        // Mini-mapa: color a los sensores activos, gris al resto, resaltado del que se señala en la lista.
+        const S = window.__smap = window.__smap || {hover: null, active: []};
+        S.active = active || [];
+        S.apply = function() {
+            const gd = document.querySelector("#sensor-map .js-plotly-plot");
+            if (!gd || !gd.data) { return; }
+            const on = new Set(S.active), hv = S.hover, OFF = "#4a525a";
+            const col = [], op = [], sz = [], txt = [], idx = [];
+            gd.data.forEach((tr, i) => {
+                const m = tr.meta || {};
+                if (!m.r) { return; }
+                idx.push(i);
+                if (m.r === "lbl") {
+                    // Nombre corto en el color del sensor si está activo, gris si no; en negrita el señalado.
+                    // En pequeño, solo la del señalado (si no, tapan el mapa); maximizado, todas.
+                    txt.push(m.items.map(it => it.filter(([k]) => S.max || k === hv).map(([k, nm, c]) => {
+                        const s = `<span style="color:${on.has(k) || k === hv ? c : "#7c8792"}">${nm}</span>`;
+                        return k === hv ? `<b>${s}</b>` : s;
+                    }).join("<br>")).map(t => t ? "   " + t : ""));
+                    col.push(null); op.push(1); sz.push(null);
+                    return;
+                }
+                const a = on.has(m.k), h = hv === m.k, dim = hv && !h;
+                const c = a || h ? m.c : OFF;
+                col.push(c); txt.push(null);
+                if (m.r === "det") { op.push(h ? 0.95 : dim ? 0.06 : a ? 0.6 : 0.18); sz.push((h ? 5 : 3) + (S.max ? 2 : 0)); }
+                else if (m.r === "fan") { op.push(h ? 0.8 : dim ? 0.03 : a ? 0.35 : 0.1); sz.push(null); }
+                else { op.push(dim ? 0.35 : 1); sz.push(h ? 15 : a ? 10 : 7); }
+            });
+            if (!idx.length) { return; }
+            const upd = {opacity: op};
+            upd["marker.color"] = idx.map((i, j) => gd.data[i].meta.r === "fan" || gd.data[i].meta.r === "lbl" ? gd.data[i].marker && gd.data[i].marker.color : col[j]);
+            upd["line.color"] = idx.map((i, j) => gd.data[i].meta.r === "fan" ? col[j] : (gd.data[i].line || {}).color);
+            upd["marker.size"] = idx.map((i, j) => sz[j] === null ? (gd.data[i].marker || {}).size : sz[j]);
+            upd["text"] = idx.map((i, j) => txt[j] === null ? gd.data[i].text : txt[j]);
+            Plotly.restyle(gd, upd, idx);
+        };
+        if (!S.init) {
+            S.init = true;
+            // Pasar el ratón por un sensor de la lista resalta su zona (delegado: la lista se regenera).
+            const keyOf = ev => {
+                const lab = ev.target.closest && ev.target.closest("#sensors label");
+                const inp = lab && lab.querySelector("input");
+                return [lab, inp ? inp.value : null];
+            };
+            document.addEventListener("mouseover", ev => {
+                const [lab, k] = keyOf(ev);
+                if (k && k !== S.hover) {
+                    document.querySelectorAll("#sensors label.smap-hl").forEach(e => e.classList.remove("smap-hl"));
+                    lab.classList.add("smap-hl"); S.hover = k; S.apply();
+                }
+            });
+            document.addEventListener("mouseout", ev => {
+                const [lab, k] = keyOf(ev);
+                if (k && !(ev.relatedTarget && lab.contains(ev.relatedTarget))) {
+                    lab.classList.remove("smap-hl"); S.hover = null; S.apply();
+                }
+            });
+            document.addEventListener("keydown", ev => {
+                const box = document.getElementById("smap-box");
+                if (ev.key === "Escape" && box && box.classList.contains("max")) {
+                    document.getElementById("smap-max").click();
+                }
+            });
+        }
+        // El dcc.Graph puede no haber pintado aún la figura nueva.
+        setTimeout(S.apply, 30);
+        return window.dash_clientside.no_update;
+    }
+    """,
+    Output("smap-dummy", "data"), Input("sensors", "value"), Input("sensor-map", "figure"),
+)
+
+
+app.clientside_callback(
+    """
+    function(n) {
+        // Maximiza el mini-mapa (fijo sobre la pantalla) y permite zoom con recuadro; al cerrar, vista inicial.
+        const box = document.getElementById("smap-box"), btn = document.getElementById("smap-max");
+        const gd = document.querySelector("#sensor-map .js-plotly-plot");
+        if (!box || !gd) { return window.dash_clientside.no_update; }
+        const max = (n || 0) % 2 === 1;
+        box.classList.toggle("max", max);
+        if (window.__smap) { window.__smap.max = max; window.__smap.apply(); }
+        btn.textContent = max ? "✕" : "⤢";
+        const m = (gd.layout && gd.layout.meta) || {};
+        setTimeout(() => {
+            Plotly.Plots.resize(gd);
+            Plotly.relayout(gd, max ? {dragmode: "zoom", "font.size": 13}
+                                    : {dragmode: false, "font.size": 12, "xaxis.range": m.xr, "yaxis.range": m.yr});
+        }, 30);
+        return window.dash_clientside.no_update;
+    }
+    """,
+    Output("smap-dummy2", "data"), Input("smap-max", "n_clicks"),
+)
+
+
+app.clientside_callback(
+    """
     function(n) {
         // Pliega/despliega el panel inferior con una clase CSS (sin tocar el style que pone el servidor).
         const el = document.getElementById("bottom"), btn = document.getElementById("bottom-toggle");
@@ -1271,7 +1498,7 @@ def _on_iteration(iteration_dir, upload_contents, upload_filename, version):
     date_txt = f"{T0:%d/%m/%Y} · {DS.t0:%H:%M:%S}–{DS.t1:%H:%M:%S} UTC"
     # Se devuelven las listas enteras (no solo sus opciones): Dash dejaba sin nombre las opciones
     # nuevas con etiquetas compuestas, y solo se veían las de sensores comunes a ambas iteraciones.
-    return (_sensors_checklist(), _drones_checklist(),
+    return (_sensors_block(), _drones_checklist(),
             DURATION, _get_marks(), DURATION, date_txt,
             st["group"], st["opts"], st["value"], st["runs"], st["run"], st["run_style"],
             _bottom_style(), _summary_children(), _sub_children(), (version or 0) + 1, "", _orphan_children(), "")
