@@ -71,6 +71,12 @@ class Run:
     durations: pd.Series = field(default_factory=pd.Series)  # duración de cada track (s)
     orphans: pd.DataFrame = field(default_factory=pd.DataFrame)  # detecciones sin track cerca, coords del visor
     orphan_stats: pd.DataFrame = field(default_factory=pd.DataFrame)  # resumen por sensor
+    # Rellenados por prepare_for_playback (una vez al cargar) para que cada frame solo corte:
+    groups: dict | None = None              # track_id -> filas del track ordenadas por ts (+ hover)
+    color_idx: dict = field(default_factory=dict)  # track_id -> índice en TRACK_COLORS
+    pairs_sorted: pd.DataFrame | None = None       # compare["pairs"] ordenado por ts_ms
+    ellipses: dict | None = None            # track_id -> elipses 2σ de cada fila (se calcula al usarla)
+    errors: pd.DataFrame | None = None      # segmentos dron↔track por segundo (se calcula al usarlos)
 
 
 @dataclass
@@ -89,6 +95,9 @@ def _to_view(frame: pd.DataFrame, ds, t0: pd.Timestamp) -> pd.DataFrame:
     out["z_raw"] = out["alt_m"]
     out["z_agl"] = out["alt_m"] - ds.ground_ref
     out["ts"] = (pd.to_datetime(out["ts_ms"], unit="ms") - t0).dt.total_seconds()
+    # 0,1 m basta para dibujar y el JSON de cada frame pesa mucho menos.
+    for c in ("ve", "vn", "z_raw", "z_agl"):
+        out[c] = out[c].round(1)
     return out
 
 
@@ -218,7 +227,7 @@ def orphan_traces(go, layer, run_name, t_now, t_lo, zc, z_max, include_radar=Fal
     run = layer.runs.get(run_name)
     if run is None or run.orphans.empty:
         return []
-    o = run.orphans[(run.orphans.ts <= t_now) & (run.orphans.ts >= t_lo)]
+    o = _tslice(run.orphans, t_lo, t_now)
     if not include_radar:
         o = o[o.sensor_type != "radar"]
     o = o[o[zc].fillna(0) <= z_max]
@@ -238,93 +247,243 @@ def orphan_traces(go, layer, run_name, t_now, t_lo, zc, z_max, include_radar=Fal
         traces.append(go.Scatter3d(
             x=g.ve, y=g.vn, z=g[zc].fillna(0), mode="markers", meta="orphans",
             marker=dict(size=3.5, color=colors[sid], symbol="x", opacity=0.9),
-            name=f"Sin track · {name}", customdata=np.stack(cols, -1),
+            name=f"Sin track · {name}", customdata=np.stack(cols, -1), _t=g.ts.to_numpy(), _m="win", _s=True,
             hovertemplate=f"<b>Sin track · {name}</b><br>Track más cercano: %{{customdata[0]}}{extra}<extra></extra>"))
     return traces
 
 
+def _tslice(df, t_lo, t_hi, col="ts"):
+    """Filas con t_lo <= col <= t_hi de un DataFrame ordenado por `col` (búsqueda binaria)."""
+    v = df[col].to_numpy()
+    return df.iloc[np.searchsorted(v, t_lo, "left"):np.searchsorted(v, t_hi, "right")]
+
+
+def _sort_ts(df, col="ts"):
+    return df.sort_values(col, kind="stable").reset_index(drop=True) if len(df) and col in df else df
+
+
+def prepare_for_playback(layer):
+    """Deja todo ordenado por tiempo y los tracks agrupados, para que cada frame del Play solo corte.
+
+    Se llama una vez al cargar. Sin esto, cada frame filtraba y agrupaba las tablas enteras.
+    """
+    if layer is None:
+        return
+    layer.labelled = _sort_ts(layer.labelled)
+    for run in layer.runs.values():
+        run.orphans = _sort_ts(run.orphans)
+        groups = {}
+        for tid, g in run.tracks.groupby("track_id", sort=True):
+            g = g.sort_values("ts", kind="stable").reset_index(drop=True)
+            hint = g["sensor_class_hint"] if "sensor_class_hint" in g.columns else g["classification"]
+            sigma = np.sqrt(np.clip(g.C_nn.to_numpy() + g.C_ee.to_numpy(), 0, None)).round(1)
+            # Sin HTML en el dato (el JSON lo escapa y pesa el triple); la plantilla pone el formato.
+            g["hover"] = (hint.fillna("Unknown").astype(str) + " · 1σ horizontal " + sigma.astype(str) + " m").to_numpy()
+            g["hover_id"] = str(tid)
+            groups[tid] = g
+        run.groups = groups
+        run.color_idx = {tid: TRACK_COLORS.index(c) if c in TRACK_COLORS else 0 for tid, c in run.colors.items()}
+        if run.compare and "pairs" in run.compare:
+            run.pairs_sorted = _sort_ts(run.compare["pairs"], "ts_ms")
+
+
+def _track_colorscale():
+    """Escala por escalones: el valor k+0.5 pinta el color k de TRACK_COLORS (una sola traza para todos)."""
+    n = len(TRACK_COLORS)
+    out = []
+    for i, c in enumerate(TRACK_COLORS):
+        out += [[i / n, c], [(i + 1) / n, c]]
+    return out
+
+
+TRACK_SCALE = _track_colorscale()
+
+
+# Reproducción en el navegador: cada traza lleva el periodo completo y, por punto, su tiempo (`_t`).
+# El JS del visor (app.py) oculta en cada frame lo que no toca. Modos (`_m`):
+#   "win"  -> puntos con t_inicio <= ts <= t (t_inicio = -inf en acumulado, t - ventana en deslizante)
+#   "all"  -> puntos con ts <= t, ignora la ventana (trayectoria real del dron)
+#   "last" -> por grupo (`_g`), solo el instante más reciente con t - `_d` < ts <= t (posición actual,
+#             elipse, línea de error)
+FAR = 1e12
+
+
+def _ellipse_cache(run):
+    """Elipse 2σ (sin escalar) de cada fila de cada track, calculada una vez por run."""
+    if getattr(run, "ellipses", None) is not None:
+        return run.ellipses
+    out = {}
+    for tid, g in run.groups.items():
+        ts, cx, cy, zr, za, oe, on, txt = [], [], [], [], [], [], [], []
+        for row in g.itertuples():
+            # 16 lados bastan para verla y la escena (todo el periodo) pesa 5 veces menos que con 36.
+            pts = horizontal_ellipse(row.C_nn, row.C_ne, row.C_ee, k=2.0, n_points=17)
+            if not len(pts):
+                continue
+            m = len(pts) + 1
+            ts.append(np.full(m, row.ts)); cx.append(np.full(m, row.ve)); cy.append(np.full(m, row.vn))
+            zr.append(np.full(m, row.z_raw)); za.append(np.full(m, row.z_agl))
+            oe.append(np.append(pts[:, 1], np.nan)); on.append(np.append(pts[:, 0], np.nan))
+        if ts:
+            out[tid] = {k: np.concatenate(v) for k, v in
+                        dict(ts=ts, cx=cx, cy=cy, z_raw=zr, z_agl=za, oe=oe, on=on).items()}
+    run.ellipses = out
+    return out
+
+
+def _error_cache(run, layer, ds):
+    """Segmentos dron real ↔ track que lo sigue, uno por dron y segundo, calculados una vez por run."""
+    if getattr(run, "errors", None) is not None:
+        return run.errors
+    run.errors = pd.DataFrame()
+    pairs = getattr(run, "pairs_sorted", None)
+    if pairs is None or pairs.empty:
+        return run.errors
+    p = pairs.copy()
+    t0ms = int(pd.Timestamp(ds.t0).value // 1_000_000)
+    p["ts"] = (p.ts_ms - t0ms) / 1000.0
+    p["sec"] = p.ts_ms // 1000
+    p = p.drop_duplicates(["drone_key", "sec"], keep="last")
+    rows = []
+    for (dk, tid), g in p.groupby(["drone_key", "track_id"]):
+        dr = ds.drones.get(layer.gt_view.get(dk))
+        tr = run.groups.get(str(tid))
+        if dr is None or tr is None or dr.df.empty or tr.empty:
+            continue
+        ts = g.ts.to_numpy()
+        i = np.searchsorted(dr.df.ts.to_numpy(), ts, "right") - 1
+        j = np.searchsorted(tr.ts.to_numpy(), ts, "right") - 1
+        ok = (i >= 0) & (j >= 0)
+        if not ok.any():
+            continue
+        gd, tt = dr.df.iloc[i[ok]], tr.iloc[j[ok]]
+        rows.append(pd.DataFrame({
+            "ts": ts[ok], "drone": dk, "ge": gd.e.to_numpy(), "gn": gd.n.to_numpy(),
+            "gz_raw": gd.z_raw.to_numpy() if "z_raw" in gd else gd.z_agl.to_numpy(), "gz_agl": gd.z_agl.to_numpy(),
+            "te": tt.ve.to_numpy(), "tn": tt.vn.to_numpy(), "tz_raw": tt.z_raw.to_numpy(),
+            "tz_agl": tt.z_agl.to_numpy(), "dist": g.dist_m.to_numpy()[ok]}))
+    if rows:
+        run.errors = pd.concat(rows, ignore_index=True).sort_values("ts", kind="stable").reset_index(drop=True)
+    return run.errors
+
+
+DASH_M, GAP_M = 60.0, 40.0   # trazo y hueco de la línea discontinua de los tracks (metros)
+
+
+def _dashed(x, y, z, ts, dash=DASH_M, gap=GAP_M):
+    """Corta la polilínea de un track en trazos de `dash` m separados por `gap` m.
+
+    Plotly 3D (WebGL) apenas respeta line.dash: los tracks salían como rayas sólidas sueltas.
+    Aquí la discontinuidad va en la geometría (cortes con NaN), así se ve igual con cualquier zoom.
+    Devuelve x, y, z, tiempo interpolado y el índice del punto original de cada vértice (-1 en cortes).
+    """
+    n = len(x)
+    seg = np.hypot(np.hypot(np.diff(x), np.diff(y)), np.diff(z)) if n > 1 else np.array([])
+    s = np.concatenate([[0.0], np.cumsum(seg)])
+    L = s[-1] if n else 0.0
+    nan1 = np.array([np.nan])
+    if n < 2 or L <= 0:
+        return (np.append(x, np.nan), np.append(y, np.nan), np.append(z, np.nan), np.append(ts, np.nan),
+                np.append(np.arange(n), -1))
+    parts = []
+    for a in np.arange(0.0, L, dash + gap):
+        b = min(a + dash, L)
+        inner = s[(s > a) & (s < b)]
+        parts.append(np.concatenate([[a], inner, [b]]))
+    pos = np.concatenate([np.append(q, np.nan) for q in parts])
+    ok = ~np.isnan(pos)
+    out = [np.full(len(pos), np.nan) for _ in range(4)]
+    for o, v in zip(out, (x, y, z, ts)):
+        o[ok] = np.interp(pos[ok], s, v)
+    idx = np.full(len(pos), -1)
+    idx[ok] = np.clip(np.searchsorted(s, pos[ok], "right") - 1, 0, n - 1)
+    out[0], out[1] = out[0].round(1), out[1].round(1)
+    return out[0], out[1], out[2], out[3], idx
+
+
 def track_traces(go, layer: TrackLayer, run_name: str, t_now: float, t_lo: float, zc: str, z_max: float,
                  opts: list, ds, drone_colors: dict, ell_scale: float = 1.0, min_dur: float = 0.0):
-    """Trazas 3D: tracks estimados, líneas de error real↔estimado y elipses 2σ.
+    """Trazas 3D del periodo completo: tracks estimados, posición actual, elipses 2σ y líneas de error.
 
+    `t_now`/`t_lo` se ignoran: el recorte por tiempo lo hace el navegador con `_t` (ver arriba).
     `ell_scale` amplía la elipse solo para verla (radio 2σ típico ~10 m en escenas de ~3 km);
     la leyenda indica la ampliación para no confundirla con la incertidumbre real.
+    Todos los tracks van en una sola traza (color por punto): Plotly 3D dibuja más rápido pocas trazas.
     """
     traces = []
     run = layer.runs.get(run_name)
     if run is None:
         return traces
+    if getattr(run, "groups", None) is None:
+        prepare_for_playback(layer)
     # Filtro de duración mínima: oculta los tracks cortos (suelen ser ruido) para ver qué quedaría
     # si el postfiltro los eliminara. Solo afecta a lo que se dibuja, no a las métricas.
     keep = set(run.durations[run.durations >= float(min_dur or 0)].index)
-    tracks_all = run.tracks[run.tracks.track_id.isin(keep)]
-    d = tracks_all[(tracks_all.ts <= t_now) & (tracks_all.ts >= t_lo)]
+    active = [(tid, g) for tid, g in run.groups.items() if tid in keep and len(g)]
+    gidx = {tid: i for i, (tid, _) in enumerate(active)}
+    cat = lambda v, dt=None: np.concatenate(v) if v else np.array([], dtype=dt)
+    zf = lambda v: np.minimum(np.nan_to_num(np.asarray(v, dtype=float), nan=0.0), z_max)
+
     if "tracks" in opts:
-        for tid, g in d.groupby("track_id"):
-            col = run.colors[tid]
-            hint = g["sensor_class_hint"] if "sensor_class_hint" in g.columns else g["classification"]
-            custom = np.stack([g.track_id.astype(str), hint.fillna("Unknown").astype(str),
-                               np.sqrt(np.clip(g.C_nn.to_numpy() + g.C_ee.to_numpy(), 0, None)).round(1)], -1)
-            traces.append(go.Scatter3d(
-                x=g.ve, y=g.vn, z=g[zc].fillna(0).clip(upper=z_max), mode="lines",
-                line=dict(color=col, width=3, dash="dash"), name=f"Track {tid}", legendgroup="tracks",
-                showlegend=False, customdata=custom,
-                hovertemplate=("<b>Track estimado %{customdata[0]}</b><br>Pista sensor: %{customdata[1]}"
-                               "<br>Incertidumbre horizontal (1σ): %{customdata[2]} m<extra></extra>")))
-            last = g.iloc[-1]
-            if t_now - last.ts <= 1.5:
-                traces.append(go.Scatter3d(
-                    x=[last.ve], y=[last.vn], z=[min(last[zc] if pd.notna(last[zc]) else 0, z_max)],
-                    mode="markers", marker=dict(size=6, color=col, symbol="diamond-open", line=dict(width=2)),
-                    showlegend=False, hoverinfo="skip", meta="tracker"))
+        xs, ys, zs, cv, tx, tid_l, tt = [], [], [], [], [], [], []
+        mx, my, mz, mc, mt, mg = [], [], [], [], [], []
+        for tid, g in active:
+            k = run.color_idx.get(tid, 0) + 0.5
+            z = zf(g[zc])
+            dx, dy, dz, dt, di = _dashed(g.ve.to_numpy(), g.vn.to_numpy(), z, g.ts.to_numpy())
+            xs.append(dx); ys.append(dy); zs.append(dz); tt.append(dt)
+            cv.append(np.full(len(dx), k))
+            hv, hid = g.hover.to_numpy(), g.hover_id.to_numpy()
+            tx.append(np.where(di >= 0, hv[np.clip(di, 0, None)], ""))
+            tid_l.append(np.where(di >= 0, hid[np.clip(di, 0, None)], ""))
+            mx.append(g.ve.to_numpy()); my.append(g.vn.to_numpy()); mz.append(z)
+            mc.append(np.full(len(g), run.colors[tid], dtype=object)); mt.append(g.ts.to_numpy())
+            mg.append(np.full(len(g), gidx[tid]))
+        traces.append(go.Scatter3d(
+            x=cat(xs), y=cat(ys), z=cat(zs), mode="lines", showlegend=False, name="Tracks", legendgroup="tracks",
+            line=dict(color=cat(cv), colorscale=TRACK_SCALE, cmin=0, cmax=len(TRACK_COLORS), width=3),
+            text=cat(tid_l, object), hovertext=cat(tx, object), connectgaps=False,
+            hovertemplate="<b>Track estimado %{text}</b><br>Pista sensor: %{hovertext}<extra></extra>",
+            _t=cat(tt), _m="win"))
+        traces.append(go.Scatter3d(
+            x=cat(mx), y=cat(my), z=cat(mz), mode="markers",
+            marker=dict(size=6, color=cat(mc, object), symbol="diamond-open", line=dict(width=2)),
+            showlegend=False, hoverinfo="skip", meta="tracker", name="Posición actual de los tracks",
+            _t=cat(mt), _m="last", _g=cat(mg), _d=1.5))
         traces.append(go.Scatter3d(x=[None], y=[None], z=[None], mode="lines", name=f"Tracks estimados ({run_name})",
                                    line=dict(color="#ffe066", width=3, dash="dash"), legendgroup="tracks"))
 
-    now = tracks_all[(tracks_all.ts <= t_now) & (tracks_all.ts > t_now - 1.5)]
-    now = now.sort_values("ts").drop_duplicates("track_id", keep="last")
-
-    if "ellipse" in opts and len(now):
+    if "ellipse" in opts:
         scale = float(ell_scale or 1.0)
-        xs, ys, zs, txt = [], [], [], []
-        for row in now.itertuples():
-            pts = horizontal_ellipse(row.C_nn, row.C_ne, row.C_ee, k=2.0)
-            if not len(pts):
-                continue
-            real = float(np.abs(pts).max())
-            pts = pts * scale
-            z = min(getattr(row, zc) if pd.notna(getattr(row, zc)) else 0, z_max)
-            xs += list(row.ve + pts[:, 1]) + [None]
-            ys += list(row.vn + pts[:, 0]) + [None]
-            zs += [z] * len(pts) + [None]
-            txt += [f"Track {row.track_id} · semieje mayor 2σ real: {real:.0f} m"] * len(pts) + [None]
+        cache = _ellipse_cache(run)
+        parts = [(gidx[tid], cache[tid]) for tid, _ in active if tid in cache]
+        x = cat([e["cx"] + e["oe"] * scale for _, e in parts]).round(1)
+        y = cat([e["cy"] + e["on"] * scale for _, e in parts]).round(1)
+        z = cat([zf(e[zc]) for _, e in parts])
         label = "Incertidumbre 2σ" + ("" if scale == 1 else f" (dibujada ×{scale:g})")
-        traces.append(go.Scatter3d(x=xs, y=ys, z=zs, mode="lines", line=dict(color="#ffe066", width=3),
-                                   opacity=0.8, name=label, text=txt, hovertemplate="%{text}<extra></extra>"))
+        traces.append(go.Scatter3d(
+            # Sin hover: la incertidumbre (1σ) ya sale en el hover del track y el texto por punto pesaba mucho.
+            x=x, y=y, z=z, mode="lines", line=dict(color="#ffe066", width=3), opacity=0.8, name=label,
+            hoverinfo="skip",
+            _t=cat([e["ts"] for _, e in parts]), _m="last", _d=1.5,
+            _g=cat([np.full(len(e["ts"]), i) for i, e in parts])))
 
     if "errors" in opts and run.compare:
-        pairs = run.compare["pairs"]
-        ts_ms_now = int((ds.t0 + pd.Timedelta(seconds=t_now)).value // 1_000_000)
-        recent = pairs[(pairs.ts_ms <= ts_ms_now) & (pairs.ts_ms > ts_ms_now - 1500)]
-        recent = recent.sort_values("ts_ms").drop_duplicates("drone_key", keep="last")
-        xs, ys, zs, txt = [], [], [], []
-        for p in recent.itertuples():
-            dr = ds.drones.get(layer.gt_view.get(p.drone_key))
-            tr = now[now.track_id == p.track_id]
-            if dr is None or tr.empty:
-                continue
-            g = dr.df[dr.df.ts <= t_now]
-            if g.empty:
-                continue
-            g = g.iloc[-1]
-            t = tr.iloc[0]
-            xs += [g.e, t.ve, None]
-            ys += [g.n, t.vn, None]
-            zs += [min(g[zc], z_max), min(t[zc] if pd.notna(t[zc]) else 0, z_max), None]
-            txt += [f"{p.dist_m:.0f} m"] * 2 + [None]
-        if xs:
-            traces.append(go.Scatter3d(x=xs, y=ys, z=zs, mode="lines", line=dict(color="#ffffff", width=4),
-                                       name="Error real↔estimado", text=txt,
-                                       hovertemplate="Error: %{text}<extra></extra>"))
+        e = _error_cache(run, layer, ds)
+        if len(e):
+            sfx = "raw" if zc == "z_raw" else "agl"
+            n = len(e)
+            inter = lambda a, b: np.column_stack([a, b, np.full(n, np.nan)]).ravel()
+            drones = {k: i for i, k in enumerate(e["drone"].unique())}
+            txt = (e["dist"].round(0).astype(int).astype(str) + " m").to_numpy()
+            traces.append(go.Scatter3d(
+                x=inter(e["ge"], e["te"]), y=inter(e["gn"], e["tn"]),
+                z=inter(zf(e[f"gz_{sfx}"]), zf(e[f"tz_{sfx}"])), mode="lines",
+                line=dict(color="#ffffff", width=4), name="Error real↔estimado",
+                text=np.column_stack([txt, txt, np.full(n, "", dtype=object)]).ravel(),
+                hovertemplate="Error: %{text}<extra></extra>",
+                _t=np.repeat(e["ts"].to_numpy(), 3), _m="last", _d=1.5,
+                _g=np.repeat(e["drone"].map(drones).to_numpy(), 3)))
     return traces
 
 
@@ -333,20 +492,21 @@ def label_traces(go, layer: TrackLayer, t_now: float, t_lo: float, zc: str, z_ma
     lab = layer.labelled
     if lab.empty:
         return []
-    d = lab[(lab.ts <= t_now) & (lab.ts >= t_lo)]
+    d = _tslice(lab, t_lo, t_now)
     d = d[d[zc].fillna(0) <= z_max]
     traces = []
     clutter = d[d.drone_view.isna()]
     if len(clutter):
         traces.append(go.Scatter3d(x=clutter.ve, y=clutter.vn, z=clutter[zc].fillna(0), mode="markers",
                                    marker=dict(size=2, color="#56606b", opacity=0.35),
-                                   name="Ruido (sin dron)", hoverinfo="skip"))
+                                   name="Ruido (sin dron)", hoverinfo="skip", _t=clutter.ts.to_numpy(), _m="win", _s=True))
     for key, g in d[d.drone_view.notna()].groupby("drone_view"):
         col = drone_colors.get(key, "#cccccc")
         traces.append(go.Scatter3d(
             x=g.ve, y=g.vn, z=g[zc].fillna(0), mode="markers",
             marker=dict(size=3, color=col, opacity=0.85, symbol="circle"),
             name=f"Etiqueta: {key}", customdata=np.stack([g.sensor_id, g.label_status, g.label_source], -1),
+            _t=g.ts.to_numpy(), _m="win", _s=True,
             hovertemplate=(f"<b>Etiquetada: {key}</b><br>Sensor %{{customdata[0]}}"
                            "<br>%{customdata[1]} · por %{customdata[2]}<extra></extra>")))
     return traces

@@ -138,17 +138,19 @@ def submission_traces(go, sub: Submission, t_now: float, t_lo: float, zc: str, z
     """El Excel de entrega como líneas finas rosas (una por track), con el hover de lo que se envía."""
     if sub is None or sub.rows.empty:
         return []
-    d = sub.rows[(sub.rows.ts <= t_now) & (sub.rows.ts >= t_lo)]
-    xs, ys, zs, txt = [], [], [], []
+    ts = sub.rows.ts.to_numpy()  # ordenado al cargar
+    d = sub.rows.iloc[np.searchsorted(ts, t_lo, "left"):np.searchsorted(ts, t_now, "right")]
+    xs, ys, zs, txt, tt = [], [], [], [], []
     for tid, g in d.groupby("track_id"):
         xs += list(g.ve) + [None]
         ys += list(g.vn) + [None]
         zs += list(g[zc].fillna(0).clip(upper=z_max)) + [None]
+        tt += list(g.ts) + [None]  # tiempo de cada punto: el navegador recorta por tiempo
         info = (g["classification"].astype(str) + " · " + g["identity"].astype(str)).tolist()
         txt += [f"Excel · track {str(tid)[:8]}<br>{i}" for i in info] + [None]
     return [go.Scatter3d(x=xs, y=ys, z=zs, mode="lines", line=dict(color=SUB_COLOR, width=2),
                          opacity=0.9, name="Excel de entrega", text=txt,
-                         hovertemplate="%{text}<extra></extra>")]
+                         hovertemplate="%{text}<extra></extra>", _t=tt, _m="win")]
 
 
 def find_iterations(root: str) -> list[tuple[str, str]]:

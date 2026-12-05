@@ -26,7 +26,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
-from dash import Dash, Input, Output, Patch, State, ctx, dcc, html, no_update
+from dash import Dash, Input, Output, Patch, State, ctx, dcc, html, no_update  # noqa: F401
 from plotly.subplots import make_subplots
 
 import submission_layer as SUBL
@@ -50,7 +50,9 @@ DRONE_COLORS = {"BLUE": ["#2f6bff", "#4fb6ff", "#7a8cff", "#1e90ff"],
                 "RED": ["#ff2a2a", "#ff8a00", "#c00000", "#ff6f61", "#ffb347"]}
 CONF_SCALE = "RdYlGn"   # escala global de confianza (rojo = baja, verde = alta)
 
-PLAY_TICK_MS = 400
+# El Play avanza en el navegador según el tiempo real transcurrido y no pide un frame nuevo
+# mientras el anterior no se ha dibujado: un tick corto solo da más fluidez, no satura.
+PLAY_TICK_MS = 60
 
 
 def _hex_to_rgb(h):
@@ -135,6 +137,7 @@ def _load_layer():
         return
     paths = {"A": args.tracks, "B": args.tracks_b}
     LAYER = TL.load_layer(DS, DS.t0, args.interim, group, {k: v for k, v in paths.items() if v}, _cfg())
+    TL.prepare_for_playback(LAYER)
     for name, run in LAYER.runs.items():
         it = run.compare.get("iterations") if run.compare else None
         if it is not None and len(it):
@@ -148,6 +151,32 @@ CLASS_COLORS = {}
 XR = [-1000.0, 1000.0]
 YR = [-1000.0, 1000.0]
 MARGIN = 700
+
+
+def _sensor_hover(s):
+    """Texto del hover de cada detección, calculado una vez al cargar (no en cada frame).
+
+    Corto a propósito: va dentro de cada frame y con miles de puntos es lo que más pesa.
+    """
+    d = s.df
+    site = s.key.split(" · ")[0][:1]                   # Charlie/Delta: hay nodos con el mismo nombre en ambos
+    conf_txt = np.where(d["conf_missing"].to_numpy(), "n/d", np.round(d["conf"].to_numpy(), 2).astype(str))
+    cls = d["cls"].astype(str)
+    sub = d["subcls"].astype(str).replace({"nan": "", "None": ""})
+    what = np.where((sub == "") | (sub == cls), cls, cls + " " + sub)
+    # Sin etiquetas HTML: el JSON las escapa (<br>) y triplican su tamaño. Las pone la plantilla.
+    head = f"{site}·{s.node} " + d["tlabel"].astype(str).str[:-2] + " · conf " + conf_txt
+    body = what + " · …" + d["obj"].astype(str).str[-6:]
+    if s.bearing_only:
+        el = d["el"] if "el" in d else pd.Series(0.0, index=d.index)
+        body = body + " · az " + d["az"].round(1).astype(str) + "° el " + el.round(1).astype(str) + "° (sin distancia)"
+    return head.to_numpy(), body.to_numpy()
+
+
+def _tslice(df, t_lo, t_hi):
+    """Filas con t_lo <= ts <= t_hi de un DataFrame ordenado por ts."""
+    ts = df["ts"].to_numpy()
+    return df.iloc[np.searchsorted(ts, t_lo, "left"):np.searchsorted(ts, t_hi, "right")]
 
 
 def _refresh_globals():
@@ -169,7 +198,15 @@ def _refresh_globals():
         s.color = SENSOR_COLORS[i % len(SENSOR_COLORS)]
         s.symbol = SENSOR_SYMBOLS[i % len(SENSOR_SYMBOLS)]
         s.df["ts"] = (s.df["t"] - T0).dt.total_seconds()
+        # Ordenado por tiempo: cada frame corta con searchsorted en vez de filtrar todo el DataFrame.
+        s.df = s.df.sort_values("ts", kind="stable").reset_index(drop=True)
+        # Coordenadas a 0,1 m y confianza a 3 decimales: el JSON de cada frame pesa la mitad.
+        for c in ("e", "n", "z_agl", "z_raw"):
+            if c in s.df:
+                s.df[c] = s.df[c].round(1)
+        s.df["conf"] = s.df["conf"].round(3)
         s.df["tlabel"] = s.df["t"].dt.strftime("%H:%M:%S.%f").str[:-3]
+        s.df["hover"], s.df["hover2"] = _sensor_hover(s)
 
     _team_idx = {}
     for d in DS.drones.values():
@@ -177,6 +214,7 @@ def _refresh_globals():
         d.color = DRONE_COLORS.get(d.team, ["#cccccc"])[k % len(DRONE_COLORS.get(d.team, ["#cccccc"]))]
         _team_idx[d.team] = k + 1
         d.df["ts"] = (d.df["t"] - T0).dt.total_seconds()
+        d.df = d.df.sort_values("ts", kind="stable").reset_index(drop=True)
         d.df["tlabel"] = d.df["t"].dt.strftime("%H:%M:%S")
 
     e_series = [d.df["e"] for d in DS.drones.values()] + [pd.Series([s.pos_e]) for s in DS.sensors.values()]
@@ -212,6 +250,8 @@ def _load_sub():
     try:
         run = LAYER.runs.get("A") if LAYER is not None else None
         SUB = SUBL.load_submission(path, DS, DS.t0, run)
+        if not SUB.rows.empty:
+            SUB.rows = SUB.rows.sort_values("ts", kind="stable").reset_index(drop=True)
     except Exception as exc:  # un Excel roto no debe tumbar el visor
         SUB = SUBL.Submission(path=path, rows=pd.DataFrame(), checks=[("fail", f"No se pudo leer: {exc}")])
 
@@ -238,10 +278,35 @@ def _drone_colors():
 # --------------------------------------------------------------------------- #
 # Construcción de la figura
 # --------------------------------------------------------------------------- #
+class FG:
+    """Sustituto de `go` para la figura 3D: devuelve diccionarios en vez de objetos de Plotly.
+
+    Validar cada go.Scatter3d y el layout costaba ~70 % del tiempo de cada frame del Play;
+    Dash acepta la figura como diccionario y el navegador la dibuja igual.
+    """
+    @staticmethod
+    def Scatter3d(**kw):
+        return {"type": "scatter3d", **kw}
+
+
+class _FigDict:
+    def __init__(self):
+        self.data, self.layout = [], {}
+
+    def add_trace(self, tr):
+        self.data.append(tr)
+
+    def update_layout(self, **kw):
+        self.layout.update(kw)
+
+    def to_dict(self):
+        return {"data": self.data, "layout": self.layout}
+
+
 def build_figure(t_now, sensors_on, drones_on, opts, color_mode, min_conf, ray_len,
                  z_max, play_mode, window_s, use_agl, tr_opts=(), run_name="A", ell_scale=1,
                  min_dur=0, show_sub=False):
-    fig = go.Figure()
+    fig = _FigDict()
     zc = "z_agl" if use_agl else "z_raw"
     show_rays = "rays" in opts
     show_pos = "sensor_pos" in opts
@@ -254,128 +319,127 @@ def build_figure(t_now, sensors_on, drones_on, opts, color_mode, min_conf, ray_l
     if color_mode == "sensor":
         for cls_name, c_col in CLASS_COLORS.items():
             is_unk = cls_name.strip().lower() in ("unknown", "desconocido", "unk", "none", "")
-            fig.add_trace(go.Scatter3d(
+            fig.add_trace(FG.Scatter3d(
                 x=[None], y=[None], z=[None], mode="markers", name=f"Clase: {cls_name}",
                 legendgroup=f"cls_{cls_name}",
                 marker=dict(size=8, color=c_col, symbol="circle", opacity=0.35 if is_unk else 0.9),
                 hoverinfo="skip", showlegend=True))
 
+    # Detecciones: una traza por clase (todas los sensores juntos) en vez de una por sensor y clase.
+    # Plotly 3D redibuja mucho más rápido pocas trazas grandes que muchas pequeñas.
+    parts = {}
     for key in sensors_on:
         s = DS.sensors[key]
-        d = s.df
-        m = (d["ts"] <= t_now) & (d["ts"] >= t_lo) & (d["conf"] >= min_conf)
-        d = d[m]
+        d = _tslice(s.df, t_lo, t_now)
+        if min_conf > 0:
+            d = d[d["conf"] >= min_conf]
         if not s.bearing_only:
             d = d[d[zc] <= z_max]
+        if d.empty:
+            continue
+        for cls_name, d_cls in d.groupby("cls", sort=False):
+            parts.setdefault(str(cls_name), []).append((s, d_cls))
 
-        for cls_name, d_cls in d.groupby("cls"):
-            if d_cls.empty:
-                continue
+    for cls_name in sorted(parts):
+        is_unk = cls_name.strip().lower() in ("unknown", "desconocido", "unk", "none", "")
+        c_color = CLASS_COLORS.get(cls_name, "#555d66")
+        scale = _intensity_scale(c_color, floor=0.08 if is_unk else 0.18) if color_mode == "sensor" else CONF_SCALE
+        xs_l, ys_l, zs_l, conf_l, txt_l, txt2_l, ts_l, rays = [], [], [], [], [], [], [], []
+        for s, d_cls in parts[cls_name]:
             if s.bearing_only:
-                xs, ys, zs = bearing_rays(s, d_cls, ray_len, use_agl)
+                xs, ys, zs = (np.round(np.asarray(v, dtype=float), 1)
+                              for v in bearing_rays(s, d_cls, ray_len, use_agl))
+                if show_rays:
+                    n = len(xs)
+                    lx, ly, lz = np.empty(3 * n), np.empty(3 * n), np.empty(3 * n)
+                    lx[0::3], ly[0::3], lz[0::3] = s.pos_e, s.pos_n, (s.pos_z_agl if use_agl else s.pos_z_raw)
+                    lx[1::3], ly[1::3], lz[1::3] = xs, ys, zs
+                    lx[2::3] = ly[2::3] = lz[2::3] = np.nan
+                    rays.append((lx, ly, lz, np.repeat(d_cls["conf"].to_numpy(), 3), np.repeat(d_cls["ts"].to_numpy(), 3)))
             else:
-                xs, ys, zs = d_cls["e"].values, d_cls["n"].values, d_cls[zc].values
+                xs, ys, zs = d_cls["e"].to_numpy(), d_cls["n"].to_numpy(), d_cls[zc].to_numpy()
+            xs_l.append(xs); ys_l.append(ys); zs_l.append(zs)
+            conf_l.append(d_cls["conf"].to_numpy()); txt_l.append(d_cls["hover"].to_numpy())
+            txt2_l.append(d_cls["hover2"].to_numpy()); ts_l.append(d_cls["ts"].to_numpy())
+        # Orden global por tiempo (estable: los rayos siguen en tríos): el navegador corta el tramo visible.
+        tsa = np.concatenate(ts_l)
+        o = np.argsort(tsa, kind="stable")
+        conf = np.concatenate(conf_l)[o]
+        marker = dict(color=conf, colorscale=scale, cmin=0, cmax=1, symbol="circle", showscale=False,
+                      size=(2 + 4.5 * conf) if size_by_conf else 3.5, line=dict(width=0),
+                      opacity=0.35 if is_unk else 0.9)
+        if color_mode != "sensor" and not global_scale_drawn:
+            marker.update(showscale=True, colorbar=dict(
+                title=dict(text="Confianza", font=dict(color=TEXT)), tickfont=dict(color=TEXT), len=0.4,
+                x=0.995, xanchor="right", y=0.99, yanchor="top", thickness=14))
+            global_scale_drawn = True
+        fig.add_trace(FG.Scatter3d(
+            x=np.concatenate(xs_l)[o], y=np.concatenate(ys_l)[o], z=np.concatenate(zs_l)[o], mode="markers",
+            name=cls_name, legendgroup=f"cls_{cls_name}", showlegend=False, marker=marker,
+            text=np.concatenate(txt_l)[o], hovertext=np.concatenate(txt2_l)[o],
+            hovertemplate="<b>%{text}</b><br>%{hovertext}<br>Punto: E %{x:.0f} m · N %{y:.0f} m · z %{z:.0f} m"
+                          "<extra></extra>", _t=tsa[o], _m="win", _s=True))
+        if rays:
+            rt = np.concatenate([r[4] for r in rays])
+            ro = np.argsort(rt, kind="stable")
+            fig.add_trace(FG.Scatter3d(
+                x=np.concatenate([r[0] for r in rays])[ro], y=np.concatenate([r[1] for r in rays])[ro],
+                z=np.concatenate([r[2] for r in rays])[ro], mode="lines",
+                line=dict(color=np.concatenate([r[3] for r in rays])[ro], colorscale=scale, cmin=0, cmax=1, width=1.5),
+                opacity=0.12 if is_unk else 0.25, name=f"{cls_name} (rayos)", legendgroup=f"cls_{cls_name}",
+                showlegend=False, hoverinfo="skip", connectgaps=False,
+                _t=rt[ro], _m="win", _s=True))
 
-            conf = d_cls["conf"].values
-            is_unk = str(cls_name).strip().lower() in ("unknown", "desconocido", "unk", "none", "")
-            c_color = CLASS_COLORS.get(str(cls_name), "#555d66")
-
-            if color_mode == "sensor":
-                marker = dict(color=conf, colorscale=_intensity_scale(c_color, floor=0.08 if is_unk else 0.18),
-                              cmin=0, cmax=1, symbol="circle", showscale=False)
-            else:
-                marker = dict(color=conf, colorscale=CONF_SCALE, cmin=0, cmax=1, symbol="circle",
-                              showscale=not global_scale_drawn,
-                              colorbar=dict(title=dict(text="Confianza", font=dict(color=TEXT)),
-                                            tickfont=dict(color=TEXT), len=0.4, x=0.995, xanchor="right",
-                                            y=0.99, yanchor="top", thickness=14))
-                global_scale_drawn = True
-
-            marker["size"] = (2 + 4.5 * conf) if size_by_conf else 3.5
-            marker["line"] = dict(width=0)
-            marker["opacity"] = 0.35 if is_unk else 0.9
-
-            conf_txt = np.where(d_cls["conf_missing"].values, "n/d", np.round(conf, 3).astype(str))
-            custom = np.stack([d_cls["tlabel"].values, d_cls["cls"].values, d_cls["subcls"].values, conf_txt,
-                               d_cls["obj"].str[-8:].values, d_cls["state"].values], axis=-1)
-            geo = ("az %{customdata[6]}°, el %{customdata[7]}° (sin distancia; punto a "
-                   f"{ray_len:.0f} m)") if s.bearing_only else "E %{x:.0f} m · N %{y:.0f} m · z %{z:.0f} m"
-            if s.bearing_only:
-                custom = np.concatenate([custom, np.stack([np.round(d_cls["az"].values, 1).astype(str),
-                                                           np.round(d_cls["el"].values, 1).astype(str)], -1)], 1)
-
-            fig.add_trace(go.Scatter3d(
-                x=xs, y=ys, z=zs, mode="markers", name=str(cls_name), legendgroup=f"cls_{cls_name}",
-                showlegend=False, marker=marker, customdata=custom,
-                hovertemplate=(f"<b>Sensor: {s.key}</b><br>%{{customdata[0]}}<br>Clase: %{{customdata[1]}} "
-                               "%{customdata[2]}<br>Confianza: %{customdata[3]}<br>Obj …%{customdata[4]} "
-                               f"%{{customdata[5]}}<br>{geo}<extra></extra>"),
-            ))
-
-            # Rayos de marcación desde el sensor coloreados por clase
-            if s.bearing_only and show_rays:
-                n = len(xs)
-                lx = np.empty(3 * n); ly = np.empty(3 * n); lz = np.empty(3 * n)
-                z0 = s.pos_z_agl if use_agl else s.pos_z_raw
-                lx[0::3], ly[0::3], lz[0::3] = s.pos_e, s.pos_n, z0
-                lx[1::3], ly[1::3], lz[1::3] = xs, ys, zs
-                lx[2::3] = ly[2::3] = lz[2::3] = np.nan
-                lc = np.repeat(conf, 3)
-                if color_mode == "sensor":
-                    line = dict(color=lc, colorscale=_intensity_scale(c_color, floor=0.08 if is_unk else 0.18),
-                                cmin=0, cmax=1, width=1.5)
-                else:
-                    line = dict(color=lc, colorscale=CONF_SCALE, cmin=0, cmax=1, width=1.5)
-                fig.add_trace(go.Scatter3d(x=lx, y=ly, z=lz, mode="lines", line=line,
-                                           opacity=0.12 if is_unk else 0.25,
-                                           name=f"{s.key} (rayos)", legendgroup=f"cls_{cls_name}", showlegend=False,
-                                           hoverinfo="skip", connectgaps=False))
-
-        if show_pos:
-            z0 = s.pos_z_agl if use_agl else s.pos_z_raw
-            fig.add_trace(go.Scatter3d(
-                x=[s.pos_e], y=[s.pos_n], z=[z0], mode="markers",
-                marker=dict(size=6, color="#8a97a3", symbol="diamond", line=dict(color="#000", width=1)),
-                name=f"Sensor {s.node}", showlegend=False,
-                hovertemplate=(f"<b>Sensor {s.key}</b><br>{s.file}<br>Confianza usada: {s.conf_source}"
-                               f"<br>{s.z_note}<extra></extra>")))
+    if show_pos and sensors_on:
+        ss = [DS.sensors[k] for k in sensors_on]
+        fig.add_trace(FG.Scatter3d(
+            x=[s.pos_e for s in ss], y=[s.pos_n for s in ss],
+            z=[s.pos_z_agl if use_agl else s.pos_z_raw for s in ss], mode="markers",
+            marker=dict(size=6, color="#8a97a3", symbol="diamond", line=dict(color="#000", width=1)),
+            name="Sensores", showlegend=False, meta="sensor_pos",
+            text=[f"<b>Sensor {s.key}</b><br>{s.file}<br>Confianza usada: {s.conf_source}<br>{s.z_note}" for s in ss],
+            hovertemplate="%{text}<extra></extra>"))
     # Trayectorias de drones
     for key in drones_on:
         dr = DS.drones[key]
-        d = dr.df[dr.df["ts"] <= t_now]
+        d = _tslice(dr.df, -1e9, t_now)
         if d.empty:
             continue
         custom = np.stack([d["tlabel"].values, np.round(d["geo_altitude"].values, 1),
                            np.round(d["height"].values, 1), np.round(d["speed"].values, 1)], -1)
-        fig.add_trace(go.Scatter3d(
-            x=d["e"], y=d["n"], z=d[zc], mode="lines", name=f"Drone {dr.key}",
+        ts = d["ts"].to_numpy()
+        fig.add_trace(FG.Scatter3d(
+            x=d["e"].to_numpy(), y=d["n"].to_numpy(), z=d[zc].to_numpy(), mode="lines", name=f"Drone {dr.key}",
             line=dict(color=dr.color, width=6), customdata=custom,
             hovertemplate=(f"<b>Drone {dr.key}</b><br>%{{customdata[0]}}<br>Alt. GNSS %{{customdata[1]}} m · "
-                           "altura %{customdata[2]} m<br>Velocidad %{customdata[3]} m/s<extra></extra>")))
-        last = d.iloc[-1]
-        fig.add_trace(go.Scatter3d(
-            x=[last["e"]], y=[last["n"]], z=[last[zc]], mode="markers+text", text=[dr.name],
+                           "altura %{customdata[2]} m<br>Velocidad %{customdata[3]} m/s<extra></extra>"),
+            _t=ts, _m="all", _s=True))
+        # Marcador de posición actual: todos los puntos, el navegador deja solo el último <= t.
+        fig.add_trace(FG.Scatter3d(
+            x=d["e"].to_numpy(), y=d["n"].to_numpy(), z=d[zc].to_numpy(), mode="markers+text",
+            text=np.full(len(d), dr.name, dtype=object),
             textposition="top center", textfont=dict(color=dr.color, size=12),
             marker=dict(size=8, color=dr.color, symbol="circle", line=dict(color="#fff", width=2)),
-            showlegend=False, name=dr.key, hoverinfo="skip"))
+            showlegend=False, name=dr.key, hoverinfo="skip", meta="drone_pos",
+            _t=ts, _m="last", _d=TL.FAR))
 
     # Tracker: trayectorias estimadas, error real↔estimado, incertidumbre y etiquetas
     if LAYER is not None:
         if "labels" in tr_opts:
-            for tr in TL.label_traces(go, LAYER, t_now, t_lo, zc, z_max, _drone_colors()):
+            for tr in TL.label_traces(FG, LAYER, t_now, t_lo, zc, z_max, _drone_colors()):
                 fig.add_trace(tr)
-        for tr in TL.track_traces(go, LAYER, run_name, t_now, t_lo, zc, z_max, list(tr_opts), DS, _drone_colors(),
+        for tr in TL.track_traces(FG, LAYER, run_name, t_now, t_lo, zc, z_max, list(tr_opts), DS, _drone_colors(),
                                   ell_scale, min_dur):
             fig.add_trace(tr)
 
     # Detecciones que ningún track tiene cerca (qué está ignorando el tracker)
     if LAYER is not None and "orphans" in tr_opts:
-        for tr in TL.orphan_traces(go, LAYER, run_name, t_now, t_lo, zc, z_max, "orphans_radar" in tr_opts):
+        for tr in TL.orphan_traces(FG, LAYER, run_name, t_now, t_lo, zc, z_max, "orphans_radar" in tr_opts):
             fig.add_trace(tr)
 
     # Excel de entrega (lo que se envía de verdad)
     if show_sub and SUB is not None:
-        for tr in SUBL.submission_traces(go, SUB, t_now, t_lo, zc, z_max):
+        for tr in SUBL.submission_traces(FG, SUB, t_now, t_lo, zc, z_max):
             fig.add_trace(tr)
 
     ztitle = "Altura aprox. sobre terreno (m)" if use_agl else "Cota original (m)"
@@ -649,6 +713,11 @@ app.index_string = app.index_string.replace("</head>", f"""
  .dash-slider-mark, .rc-slider-mark-text, [class*="mark"] {{ color:{MUTED} !important; font-size:10px; }}
  .bottom {{ height:420px; min-height:420px; border-top:1px solid #24303a; display:flex; flex-direction:column; }}
  .bottom .tab-content {{ flex:1; min-height:0; overflow:auto; }}
+ .bottom.collapsed {{ height:auto; min-height:0; }}
+ .bottom.collapsed #bottom-body {{ display:none !important; }}
+ .bottom-toggle {{ background:{PANEL}; color:{MUTED}; border:none; border-bottom:1px solid #24303a; text-align:left;
+                   padding:4px 18px; font-size:12px; cursor:pointer; }}
+ .bottom-toggle:hover {{ color:{TEXT}; }}
  .tbl {{ border-collapse:collapse; font-size:12px; margin:4px 0 12px; font-variant-numeric:tabular-nums; }}
  .tbl th, .tbl td {{ padding:4px 10px; border-bottom:1px solid #24303a; text-align:right; white-space:nowrap; }}
  .tbl th:first-child, .tbl td:first-child {{ text-align:left; }}
@@ -705,7 +774,7 @@ def serve_layout():
                               html.Span("ninguno", id="s-none", className="mini")]),
                     # Con tracks cargados se arranca sin sensores: con todos y en modo acumulado cada paso
                     # del Play enviaba hasta 4 MB al navegador. Se pueden activar a mano.
-                    html.Div("Con muchos sensores activos, usa la ventana deslizante para que el Play vaya fluido.",
+                    html.Div("Durante el Play (para que vaya fluido): todo lo de los últimos 30 s y una muestra de lo anterior, en el color de su clase. Al pausar se ven todas, con su intensidad por confianza.",
                              className="help", style={"marginBottom": "4px"})
                     if LAYER is not None and LAYER.runs else None,
                     html.Div(_sensors_checklist(), id="sensors-wrap")),
@@ -757,15 +826,23 @@ def serve_layout():
                          html.Div(id="clock", style={"fontSize": "22px", "fontVariantNumeric": "tabular-nums",
                                                      "fontWeight": 600, "minWidth": "110px"}),
                          html.Div(id="counts", className="help"),
+                         # Frames por segundo que dibuja el navegador (solo durante el Play).
+                         html.Div(id="fps", className="help", style={"marginLeft": "auto", "fontVariantNumeric": "tabular-nums"}),
                      ]),
             html.Div(style={"padding": "4px 26px 0 18px"}, children=[
-                dcc.Slider(id="time", min=0, max=DURATION, step=1, value=DURATION, marks=_get_marks(),
+                dcc.Slider(id="time", min=0, max=DURATION, step=0.1, value=DURATION, marks=_get_marks(),
                            updatemode="drag", allow_direct_input=False)]),
-            dcc.Graph(id="graph", style={"flex": "1", "minHeight": 0},
-                      config={"displaylogo": False, "scrollZoom": True}),
+            # El 3D lo pinta el navegador directamente (callback JS de abajo), no un dcc.Graph: Dash
+            # repintaba la figura entera cada vez que se giraba la cámara o cambiaba cualquier prop.
+            html.Div(id="graph3d", style={"flex": "1", "minHeight": 0, "position": "relative"}),
             # Panel de comparación solo si hay GT: en eval no hay trayectorias reales y quedaba vacío.
             html.Div(className="bottom", id="bottom", style=_bottom_style(),
                      children=[
+                # Ocultar/mostrar el panel inferior: deja más sitio al 3D (lo resuelve el navegador).
+                html.Button("▾ Ocultar panel de error y resumen", id="bottom-toggle", n_clicks=0,
+                            className="bottom-toggle"),
+                html.Div(id="bottom-body", style={"flex": "1", "minHeight": 0, "display": "flex",
+                                                  "flexDirection": "column"}, children=[
                 dcc.Tabs(id="cmp-tabs", value="plots", style={"height": "34px"}, children=[
                     dcc.Tab(label="Error y cobertura", value="plots",
                             style={"padding": "6px", "background": PANEL, "color": MUTED, "border": "none"},
@@ -779,11 +856,16 @@ def serve_layout():
                             children=[html.Div(_summary_children(), id="summary",
                                                style={"padding": "6px 18px", "overflow": "auto", "height": "380px"})]),
                 ]),
+                ]),
             ]),
         ]),
 
         dcc.Interval(id="tick", interval=PLAY_TICK_MS, disabled=True),
         dcc.Store(id="playing", data=False),
+        dcc.Store(id="cmp-now"),
+        dcc.Store(id="scene"),  # escena completa del 3D (todo el periodo); el navegador la recorta por tiempo
+        dcc.Store(id="bottom-dummy"),
+        dcc.Store(id="graph3d-dummy"),
         # Se incrementa al cambiar de iteración: los callbacks que dependen de los datos esperan a la recarga.
         dcc.Store(id="iter-version", data=0),
     ])
@@ -807,95 +889,316 @@ def _drones_all_none(_a, _b):
     return list(DS.drones.keys()) if ctx.triggered_id == "d-all" else []
 
 
-@app.callback(Output("playing", "data"), Output("tick", "disabled"), Output("btn-play", "children"),
-              Output("time", "value"),
-              Input("btn-play", "n_clicks"), Input("btn-reset", "n_clicks"), Input("btn-end", "n_clicks"),
-              Input("tick", "n_intervals"),
-              State("playing", "data"), State("time", "value"), State("speed", "value"),
-              prevent_initial_call=True)
-def _player(_p, _r, _e, _n, playing, t, speed):
-    trig = ctx.triggered_id
-    step = (speed or 1) * PLAY_TICK_MS / 1000.0
-    if trig == "btn-reset":
-        return playing, not playing, ("⏸ Pausa" if playing else "▶ Play"), 0
-    if trig == "btn-end":
-        return False, True, "▶ Play", DURATION
-    if trig == "btn-play":
-        if playing:
-            return False, True, "▶ Play", no_update
-        start = 0 if t >= DURATION else t
-        return True, False, "⏸ Pausa", start
-    if trig == "tick" and playing:
-        nt = min(DURATION, (t or 0) + step)
-        if nt >= DURATION:
-            return False, True, "▶ Play", DURATION
-        return True, False, "⏸ Pausa", nt
-    return no_update, no_update, no_update, no_update
+# Reproductor en el navegador (JS): el tick ya no va al servidor. El tiempo avanza según el reloj real
+# (velocidad × segundos transcurridos) y, si el 3D aún no ha terminado de dibujar el frame anterior,
+# se salta el tick en vez de encolar otro. Así el Play no se queda atrás: salta frames si hace falta.
+app.clientside_callback(
+    """
+    function(_p, _r, _e, _n, playing, t, speed, tmax) {
+        const res = (function() {
+        const nu = window.dash_clientside.no_update;
+        const trig = ((window.dash_clientside.callback_context.triggered || [])[0] || {}).prop_id || "";
+        const S = window._visorPlay || (window._visorPlay = {last: null, pending: false, sent: 0, frames: [], fps: ""});
+        t = t || 0; speed = speed || 1;
+        const gd = document.getElementById("graph3d");
+        if (gd && gd.on && !gd._visorHooked) {
+            gd.on("plotly_afterplot", () => { S.pending = false; S.frames.push(performance.now()); });
+            gd._visorHooked = true;
+        }
+        if (trig.startsWith("btn-reset")) { S.last = null; S.tf = null; return [playing, !playing, playing ? "⏸ Pausa" : "▶ Play", 0]; }
+        if (trig.startsWith("btn-end")) { S.last = null; S.tf = null; return [false, true, "▶ Play", tmax]; }
+        if (trig.startsWith("btn-play")) {
+            S.last = null; S.tf = null;
+            if (playing) { return [false, true, "▶ Play", nu]; }
+            return [true, false, "⏸ Pausa", t >= tmax ? 0 : t];
+        }
+        if (!trig.startsWith("tick") || !playing) { return [nu, nu, nu, nu]; }
+        const now = performance.now();
+        if (S.last === null) { S.last = now; return [nu, nu, nu, nu]; }
+        // Ocupado si Plotly no ha terminado de dibujar el frame anterior (máx. 1 s por si no avisa).
+        if (S.pending && now - S.sent < 1000) { return [nu, nu, nu, nu]; }
+        const dt = Math.min(2.0, (now - S.last) / 1000);
+        S.last = now;
+        // Se acumula el tiempo exacto aquí y se emite redondeado a 0,1 s (paso del slider).
+        if (S.tf == null || Math.abs(S.tf - t) > 1.5) { S.tf = t; }
+        S.tf = Math.min(tmax, S.tf + speed * dt);
+        const nt = Math.round(S.tf * 10) / 10;
+        if (nt === t && nt < tmax) { return [nu, nu, nu, nu]; }
+        S.pending = true; S.sent = now;
+        if (nt >= tmax) { return [false, true, "▶ Play", tmax]; }
+        return [true, false, "⏸ Pausa", nt];
+        })();
+        // FPS: frames dibujados (plotly_afterplot) en el último segundo; vacío en pausa.
+        const S = window._visorPlay, now = performance.now();
+        S.frames = S.frames.filter(x => now - x <= 1000);
+        const isPlaying = res[0] === window.dash_clientside.no_update ? playing : res[0];
+        const fps = isPlaying ? S.frames.length + " FPS" : "";
+        const fpsOut = fps === S.fps ? window.dash_clientside.no_update : fps;
+        S.fps = fps;
+        return res.concat([fpsOut]);
+    }
+    """,
+    Output("playing", "data"), Output("tick", "disabled"), Output("btn-play", "children"), Output("time", "value"),
+    Output("fps", "children"),
+    Input("btn-play", "n_clicks"), Input("btn-reset", "n_clicks"), Input("btn-end", "n_clicks"),
+    Input("tick", "n_intervals"),
+    State("playing", "data"), State("time", "value"), State("speed", "value"), State("time", "max"),
+    prevent_initial_call=True,
+)
 
 
-@app.callback(Output("graph", "figure"), Output("clock", "children"), Output("counts", "children"),
-              Input("time", "value"), Input("sensors", "value"), Input("drones", "value"),
+@app.callback(Output("scene", "data"),
+              Input("sensors", "value"), Input("drones", "value"),
               Input("opts", "value"), Input("color-mode", "value"), Input("min-conf", "value"),
-              Input("ray-len", "value"), Input("z-max", "value"), Input("play-mode", "value"),
-              Input("window", "value"), Input("tr-opts", "value"), Input("run", "value"), Input("ell-scale", "value"),
-              Input("min-dur", "value"), Input("sub-show", "value"), Input("iter-version", "data"),
-              State("graph", "relayoutData"))
-def _update(t, sensors_on, drones_on, opts, color_mode, min_conf, ray_len, z_max, play_mode, window_s,
-            tr_opts, run_name, ell_scale, min_dur, sub_show, _version, relayout):
+              Input("ray-len", "value"), Input("z-max", "value"), Input("tr-opts", "value"), Input("run", "value"),
+              Input("ell-scale", "value"), Input("min-dur", "value"), Input("sub-show", "value"),
+              Input("iter-version", "data"))
+def _update_scene(sensors_on, drones_on, opts, color_mode, min_conf, ray_len, z_max, tr_opts, run_name,
+                  ell_scale, min_dur, sub_show, _version):
+    """Escena completa (todo el periodo) para el navegador; solo se recalcula al cambiar opciones.
+
+    El tiempo no es entrada: el Play, el slider y la ventana los resuelve el navegador (_FRAME_JS)
+    recortando cada traza con el tiempo de sus puntos (`_t`), sin volver a pedir nada al servidor.
+    """
     # Tras cambiar de iteración, los valores pueden ser de la anterior: quedarse con los que existen.
     sensors_on = [k for k in (sensors_on or []) if k in DS.sensors]
     drones_on = [k for k in (drones_on or []) if k in DS.drones]
-    t = float(t or 0)
     opts = opts or []
-    fig = build_figure(t, sensors_on or [], drones_on or [], opts, color_mode, min_conf or 0,
-                       ray_len or 1000, z_max or 500, play_mode, window_s, "agl" in opts,
+    fig = build_figure(TL.FAR, sensors_on, drones_on, opts, color_mode, min_conf or 0,
+                       ray_len or 1000, z_max or 500, "cum", None, "agl" in opts,
                        tr_opts or [], run_name or "A", ell_scale or 1, min_dur or 0, bool(sub_show))
-    new_iteration = any(p.startswith("iter-version") for p in (ctx.triggered_prop_ids or {}))
-    if relayout and "scene.camera" in relayout and not new_iteration:
-        fig.layout.scene.camera = relayout["scene.camera"]
-    # Solo detecciones de sensores: el rombo de posición actual de cada track no cuenta.
-    n_pts = sum(len(tr.x) for tr in fig.data
-                if tr.mode == "markers" and tr.x is not None and not tr.showlegend and tr.meta != "tracker")
-    clock = (T0 + pd.Timedelta(seconds=t)).strftime("%H:%M:%S")
-    counts = f"{n_pts:,} detecciones visibles".replace(",", ".")
+    for tr in fig.data:
+        # Cuenta como "detección visible": puntos de sensores/etiquetas, no posiciones actuales ni sensores.
+        tr["_c"] = bool(tr.get("mode") == "markers" and not tr.get("showlegend")
+                        and tr.get("meta") not in ("tracker", "sensor_pos", "drone_pos"))
+    tracks_txt = ""
     run = LAYER.runs.get(run_name or "A") if LAYER is not None else None
     if run is not None and len(run.durations):
         shown = int((run.durations >= float(min_dur or 0)).sum())
-        counts += f" · {shown} de {len(run.durations)} tracks" + (f" (≥ {min_dur:g} s)" if min_dur else "")
-    return fig, clock, counts
+        tracks_txt = f" · {shown} de {len(run.durations)} tracks" + (f" (≥ {min_dur:g} s)" if min_dur else "")
+    return {"data": fig.data, "layout": fig.layout, "t0ms": int(pd.Timestamp(T0).value // 1_000_000),
+            "tracks_txt": tracks_txt}
+
+
+# Dibuja el instante t a partir de la escena completa: oculta (null) los puntos fuera de tiempo.
+# Corre en el navegador en cada paso del Play o del slider; no hay viaje al servidor.
+app.clientside_callback(
+    """
+    function(t, scene, playMode, windowS, playing) {
+        const nu = window.dash_clientside.no_update;
+        if (!scene) { return [nu, nu, nu]; }
+        t = t || 0;
+        const lo = playMode === "win" ? t - (Number(windowS) || 20) : -Infinity;
+        let count = 0;
+        const data = scene.data.map(tr => {
+            const out = Object.assign({}, tr);
+            // Durante el Play, puntos opacos: con opacidad < 1 WebGL ordena y mezcla transparencias en cada frame.
+            if (playing && out.marker && out.marker.opacity !== undefined && out.marker.opacity < 1) {
+                out.marker = Object.assign({}, out.marker, {opacity: 1});
+            }
+            // Durante el Play, color fijo por clase (el más vivo de su escala) y tamaño fijo: calcular el color
+            // de cada punto con la escala de confianza era lo más caro de cada frame. En pausa vuelve la escala.
+            const solid = cs => Array.isArray(cs) && cs.length ? cs[cs.length - 1][1] : null;
+            if (playing && out.marker && Array.isArray(out.marker.colorscale) && solid(out.marker.colorscale)) {
+                out.marker = Object.assign({}, out.marker, {color: solid(out.marker.colorscale), size: 3.5, showscale: false});
+            }
+            if (playing && out.line && Array.isArray(out.line.colorscale) && out.name && out.name.endsWith("(rayos)")) {
+                out.line = Object.assign({}, out.line, {color: solid(out.line.colorscale)});
+            }
+            delete out._t; delete out._m; delete out._g; delete out._d; delete out._c; delete out._s;
+            const ts = tr._t;
+            if (!ts || !tr.x) { return out; }
+            if (tr._s) {
+                // Ordenada por tiempo: se recorta el tramo [l, t] con búsqueda binaria y se mandan
+                // solo esos puntos (Plotly no procesa los ocultos).
+                const l = tr._m === "all" ? -Infinity : lo;
+                const bs = (v, right) => {
+                    let a = 0, b = ts.length;
+                    while (a < b) { const m = (a + b) >> 1; if (right ? ts[m] <= v : ts[m] < v) { a = m + 1; } else { b = m; } }
+                    return a;
+                };
+                const i0 = bs(l, false), i1 = bs(t, true);
+                // Durante el Play, Plotly 3D recalcula todos los puntos de la escena en cada frame (aunque solo
+                // cambie un dron): por encima de unos pocos miles de puntos baja de ~15 FPS. Por eso, solo en Play:
+                //  - nubes de detecciones: todo lo de los últimos RECENT_S s y, de antes, como mucho OLD_MAX
+                //    puntos por traza (1 de cada 2, 4, 8…, por índice absoluto para que no "bailen");
+                //  - rayos de marcación: solo los de los últimos RECENT_S s.
+                // En pausa se ve todo.
+                const RECENT_S = 30, OLD_MAX = 500;
+                let sel = null, j0 = i0;
+                if (playing && tr.mode === "markers") {
+                    const iR = Math.max(i0, bs(t - RECENT_S, false)), nOld = iR - i0;
+                    if (nOld > OLD_MAX) {
+                        let k = 2; while (nOld / k > OLD_MAX) { k *= 2; }
+                        sel = [];
+                        for (let i = i0 + ((k - i0 % k) % k); i < iR; i += k) { sel.push(i); }
+                        for (let i = iR; i < i1; i++) { sel.push(i); }
+                    }
+                } else if (playing && tr._m === "win" && tr.mode === "lines") {
+                    j0 = Math.max(i0, bs(t - RECENT_S, false));   // los tríos de un rayo comparten tiempo
+                }
+                const cut = sel ? (v => Array.isArray(v) ? sel.map(i => v[i]) : v)
+                                : (v => Array.isArray(v) ? v.slice(j0, i1) : v);
+                for (const k of ["x", "y", "z", "text", "hovertext", "customdata"]) { if (k in out) { out[k] = cut(out[k]); } }
+                if (out.marker) { out.marker = Object.assign({}, out.marker, {color: cut(out.marker.color), size: cut(out.marker.size)}); }
+                if (out.line) { out.line = Object.assign({}, out.line, {color: cut(out.line.color)}); }
+                if (tr._c) { count += Math.max(0, i1 - i0); }
+                return out;
+            }
+            const N = ts.length;
+            let show;
+            if (tr._m === "last") {
+                // Por grupo, el instante más reciente dentro de (t - d, t].
+                const d = tr._d, g = tr._g, best = new Map();
+                for (let i = 0; i < N; i++) {
+                    const ti = ts[i];
+                    if (ti === null || ti > t || ti <= t - d) { continue; }
+                    const k = g ? g[i] : 0, b = best.get(k);
+                    if (b === undefined || ti > b) { best.set(k, ti); }
+                }
+                show = i => ts[i] !== null && best.get(g ? g[i] : 0) === ts[i];
+            } else {
+                const l = tr._m === "all" ? -Infinity : lo;
+                show = i => ts[i] !== null && ts[i] >= l && ts[i] <= t;
+            }
+            // Solo se pasan a Plotly los puntos visibles (y los cortes NaN de las líneas, que tienen ts null).
+            // Rellenar con null los ocultos obligaba a Plotly a procesarlos todos; con texto en los puntos
+            // (nombre del dron) era carísimo: generaba el texto de miles de puntos en cada frame.
+            const keep = [];
+            for (let i = 0; i < N; i++) {
+                if (show(i)) { keep.push(i); if (tr._c && tr.x[i] !== null) { count++; } }
+                else if (ts[i] === null && keep.length && ts[keep[keep.length - 1]] !== null) { keep.push(i); }
+            }
+            const pick = v => Array.isArray(v) ? keep.map(i => v[i]) : v;
+            for (const k of ["x", "y", "z", "text", "hovertext", "customdata"]) { if (k in out) { out[k] = pick(out[k]); } }
+            if (out.marker) { out.marker = Object.assign({}, out.marker, {color: pick(out.marker.color), size: pick(out.marker.size)}); }
+            if (out.line) { out.line = Object.assign({}, out.line, {color: pick(out.line.color)}); }
+            return out;
+        });
+        // Conserva la cámara que haya puesto el usuario (misma iteración).
+        let layout = scene.layout;
+        const gd = document.getElementById("graph3d");
+        if (gd && gd.layout && gd.layout.scene && gd.layout.scene.camera && gd.layout.uirevision === layout.uirevision) {
+            layout = Object.assign({}, layout, {scene: Object.assign({}, layout.scene, {camera: gd.layout.scene.camera})});
+        }
+        // Durante el Play, sin hover: Plotly 3D hace una pasada extra de dibujo por frame para detectar el ratón.
+        if (playing) {
+            layout = Object.assign({}, layout, {hovermode: false,
+                                                scene: Object.assign({}, layout.scene, {hovermode: false})});
+        }
+        const clock = new Date(scene.t0ms + t * 1000).toISOString().substr(11, 8);
+        const counts = count.toLocaleString("es-ES") + " detecciones visibles" + scene.tracks_txt;
+
+        // Dibujo. Entero (Plotly.react) al cambiar la escena o Play/Pausa; en cada paso de tiempo solo
+        // se actualizan las trazas que dependen del tiempo (Plotly.restyle), que es bastante más barato.
+        const F = window._visorFrame || (window._visorFrame = {});
+        const draw = () => {
+            const el = document.getElementById("graph3d");
+            if (!el || !window.Plotly) { setTimeout(draw, 150); return; }   // Plotly lo carga dcc.Graph del panel inferior
+            const full = !el.data || F.scene !== scene || F.playing !== !!playing || el.data.length !== data.length;
+            if (full) {
+                F.scene = scene; F.playing = !!playing;
+                window.Plotly.react(el, data, Object.assign({}, layout, {autosize: true}),
+                                    {displaylogo: false, scrollZoom: true, responsive: true});
+                return;
+            }
+            const idx = [], upd = {};
+            const keys = ["x", "y", "z", "text", "hovertext", "customdata", "marker.color", "marker.size", "line.color"];
+            keys.forEach(k => { upd[k] = []; });
+            scene.data.forEach((tr, i) => {
+                if (!tr._t) { return; }
+                idx.push(i);
+                const d = data[i];
+                keys.forEach(k => {
+                    const [a, b] = k.split(".");
+                    const v = b ? (d[a] ? d[a][b] : undefined) : d[a];
+                    upd[k].push(Array.isArray(v) ? v : undefined);   // undefined = no tocar
+                });
+            });
+            keys.forEach(k => { if (upd[k].every(v => v === undefined)) { delete upd[k]; } });
+            if (idx.length) { window.Plotly.restyle(el, upd, idx); }
+        };
+        draw();
+        return [window.dash_clientside.no_update, clock, counts];
+    }
+    """,
+    Output("graph3d-dummy", "data"), Output("clock", "children"), Output("counts", "children"),
+    Input("time", "value"), Input("scene", "data"), Input("play-mode", "value"), Input("window", "value"),
+    Input("playing", "data"),
+)
 
 
 def _now_shape(t):
     x = (DS.t0 + pd.Timedelta(seconds=float(t or 0))).isoformat()
-    return {"type": "line", "xref": "x", "yref": "paper", "x0": x, "x1": x, "y0": 0, "y1": 1,
+    return {"type": "line", "name": "now", "xref": "x", "yref": "paper", "x0": x, "x1": x, "y0": 0, "y1": 1,
             "line": {"color": TEXT, "width": 1}}
 
 
-@app.callback(Output("cmp-graph", "figure"), Input("time", "value"), Input("run", "value"),
-              Input("iter-version", "data"))
-def _update_cmp(t, run_name, _version):
-    """Panel inferior.
-
-    La figura completa solo se envía al cambiar de run (o al cargar). Al moverse el tiempo
-    se envía un parche con las shapes (la línea de "ahora"), no la figura entera:
-    reenviarla en cada paso del Play era lo que hacía ir lento al visor.
-    """
+@app.callback(Output("cmp-graph", "figure"), Input("run", "value"), Input("iter-version", "data"),
+              State("time", "value"))
+def _update_cmp(run_name, _version, t):
+    """Panel inferior. Solo se recalcula al cambiar de run o de iteración; la línea del instante
+    actual la mueve el navegador (callback JS de abajo), sin ir al servidor en cada paso del Play."""
     if LAYER is None or not LAYER.runs or not LAYER.gt_has:
         return go.Figure(layout=dict(paper_bgcolor=BG, plot_bgcolor=BG))
     run_name = run_name if run_name in LAYER.runs else "A"
     if run_name not in _CMP_CACHE:
         _CMP_CACHE[run_name] = TL.comparison_figure(go, make_subplots, LAYER, run_name, DS, None, _drone_colors(),
                                                     BG, TEXT, MUTED)
-    base = _CMP_CACHE[run_name]
-    shapes = [s.to_plotly_json() for s in base.layout.shapes] + [_now_shape(t)]
-    triggered = {p.split(".")[0] for p in (ctx.triggered_prop_ids or {})}
-    if triggered == {"time"}:
-        patch = Patch()
-        patch["layout"]["shapes"] = shapes
-        return patch
-    fig = go.Figure(base)
-    fig.layout.shapes = shapes
+    fig = go.Figure(_CMP_CACHE[run_name])
+    # La línea del instante actual la dibuja el navegador encima (callback JS); aquí no va como shape.
+    # Origen de tiempos (ms, UTC sin zona como el eje) para que el JS sitúe la línea.
+    fig.layout.meta = {"t0ms": int(pd.Timestamp(DS.t0).value // 1_000_000)}
     return fig
+
+
+app.clientside_callback(
+    """
+    function(n) {
+        // Pliega/despliega el panel inferior con una clase CSS (sin tocar el style que pone el servidor).
+        const el = document.getElementById("bottom"), btn = document.getElementById("bottom-toggle");
+        if (!el || !btn) { return window.dash_clientside.no_update; }
+        const collapsed = (n || 0) % 2 === 1;
+        el.classList.toggle("collapsed", collapsed);
+        btn.textContent = collapsed ? "▸ Mostrar panel de error y resumen" : "▾ Ocultar panel de error y resumen";
+        // Que el 3D y las gráficas de abajo se ajusten al nuevo tamaño.
+        setTimeout(() => window.dispatchEvent(new Event("resize")), 50);
+        return window.dash_clientside.no_update;
+    }
+    """,
+    Output("bottom-dummy", "data"), Input("bottom-toggle", "n_clicks"),
+)
+
+
+app.clientside_callback(
+    """
+    function(t, _fig) {
+        // Línea del instante actual sobre el panel inferior: un div HTML encima de la gráfica, colocado con
+        // la escala del eje x. Moverla no redibuja nada de Plotly (antes costaba ~100 ms por frame).
+        const nu = window.dash_clientside.no_update;
+        const place = (tries) => {
+            const gd = document.querySelector("#cmp-graph .js-plotly-plot");
+            const fl = gd && gd._fullLayout, xa = fl && fl.xaxis;
+            if (!xa || !xa.c2p || !fl._size || !gd.layout.meta) { if (tries > 0) { setTimeout(() => place(tries - 1), 200); } return; }
+            let line = gd.querySelector(".visor-now");
+            if (!line) {
+                line = document.createElement("div");
+                line.className = "visor-now";
+                line.style.cssText = "position:absolute;width:1px;background:#d9e1e8;pointer-events:none;z-index:5;";
+                gd.style.position = "relative";
+                gd.appendChild(line);
+            }
+            const px = xa._offset + xa.c2p(gd.layout.meta.t0ms + (t || 0) * 1000);
+            line.style.left = px + "px";
+            line.style.top = fl._size.t + "px";
+            line.style.height = fl._size.h + "px";
+        };
+        place(10);
+        return nu;
+    }
+    """,
+    Output("cmp-now", "data"), Input("time", "value"), Input("cmp-graph", "figure"),
+)
 
 
 def _apply_uploaded_tracks(contents, filename):
@@ -934,6 +1237,7 @@ def _apply_uploaded_tracks(contents, filename):
     else:
         LAYER.runs["A"] = run
         LAYER.gt_has = LAYER.gt_has or len(gt) > 0
+    TL.prepare_for_playback(LAYER)
     _CMP_CACHE.clear()
     return f"Cargado {filename}: {run.tracks.track_id.nunique()} tracks · {group}"
 
