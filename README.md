@@ -136,11 +136,12 @@ python -m src.cli splits    # folds sin fuga (leave-one-iteration-out: cada fold
 python -m src.cli check     # valida plantillas Excel
 python -m src.cli track     # tracks EKF en reports/tracks.parquet
 python -m src.cli evaluate  # métricas de tracking en reports/
+python -m src.cli classify  # reports/classification.parquet (tipo de ala por track)
 python scripts/diagnose_tracking.py  # diagnóstico GOSPA c=50/c=100, cobertura y duplicados
 python -m src.cli submit    # Excel en out/ (9 iteraciones; solo 3 de eval se suben)
 ```
 
-`submit` usa los tracks reales de `reports/tracks.parquet`; no hay datos mock. Los campos aún no implementados (clasificación, modelo, protocolo, banda e identidad) salen como `Unknown` hasta que exista su sidecar.
+`submit` usa los tracks reales de `reports/tracks.parquet`; no hay datos mock. La clasificación sale del sidecar `reports/classification.parquet` que genera `classify`. Los campos aún no implementados (identidad, modelo, protocolo y banda) salen como `Unknown` hasta que exista su sidecar.
 
 Para entrega usa **solo los 3 de evaluación** y súbelos a la carpeta `Submission` del equipo en el extranet, manteniendo el nombre original:
 
@@ -160,9 +161,9 @@ Notas de la plantilla oficial:
 
 - El `unix_timestamp` de las plantillas viene en **segundos**, no en ms como dice el README del concurso. Se copia tal cual porque la regla es no modificarlo; la clave fiable es `timestamp` ISO 8601.
 - La `altitude_m` de la entrega es la altura absoluta WGS84 (origen ENU + `u`). En `eval`, `Dataset II` tiene `u` relativa negativa (hasta -146 m) y altitud absoluta negativa (hasta unos -72 m) por el datum/origen. No rompe el formato, pero es un problema de calidad que puede bajar GOSPA. El baseline no filtra por altitud negativa porque no hay GT de `eval` para validarlo.
-- Solo tracking: `classification`, `identity` y metadatos quedan en `Unknown` y `classification_confidence=0.0`; eso da 0 en el 60 % de la nota que no es tracking. El leaderboard publica el score combinado, así que no esperes ver solo el tracking.
+- Sin clasificador: `classification`, `identity` y metadatos quedan en `Unknown` y `classification_confidence=0.0`; eso da 0 en el 60 % de la nota que no es tracking. El leaderboard publica el score combinado, así que no esperes ver solo el tracking. Con `classify`, la clasificación deja de ser `Unknown` en los tracks con ventana cinemática suficiente.
 
-`submit` mezcla sidecars opcionales por track si existen en `reports/`: `classification.parquet`, `identification.parquet` y `metadata.parquet`, con claves `split_group` y `track_id`. Si un sidecar no existe o está vacío, deja `Unknown` y continúa; no hay que tocar `classify.py`, `identify.py` ni `metadata.py`. El tracker no aporta clasificación final: deja `classification`/`identity` en `Unknown` y solo exporta pistas de trazabilidad (`sensor_class_hint`, `sensor_serial_hint`), que `submit` no usa. El `track_id` de salida es un UUID5 determinista por track y los seriales se ajustan a los valores admitidos por la plantilla.
+`submit` mezcla sidecars opcionales por track si existen en `reports/`: `classification.parquet`, `identification.parquet` y `metadata.parquet`, con claves `split_group` y `track_id`. Si un sidecar no existe o está vacío, deja `Unknown` y continúa; no hay que tocar `classify.py`, `identify.py` ni `metadata.py`. `classify` escribe `classification.parquet`; `identification` y `metadata` siguen pendientes. El tracker no aporta clasificación final: deja `classification`/`identity` en `Unknown` y solo exporta pistas de trazabilidad (`sensor_class_hint`, `sensor_serial_hint`), que `submit` no usa. El `track_id` de salida es un UUID5 determinista por track y los seriales se ajustan a los valores admitidos por la plantilla.
 
 Para reconstruir desde cero:
 
@@ -616,17 +617,34 @@ Probado y revertido: `merge_distance` 15/25/50, `hits_to_confirm` 2/4, `chi2_gat
 
 - **Hecho**: diagnóstico reproducible, dedup natural, filtro de velocidad >90 m/s, `status` en rejilla, calibración de movimiento/gating, no emitir `tentative`, `max_coast_s=3` e iniciación multisensor temporal. Prefiltro configurable por clase, sensor, confianza y altitud.
 - **Baseline**: **77.19** a `c=50` con `drop_class_norm: [Unknown]`, `min_det_conf: 0.9`, `drop_sensor_types: [cyber]`, latencia UXYJ, velocidad reportada al nacer y postfiltro `tube_merge` + `stitch_fragments` + `small_track_prune` + `altitude` + `track_classifier`; sin prefiltro era 87.76 y con sigmas ajustados a GOSPA 83.78.
+- **Clasificación**: integrada como sidecar (`classify`), sin tocar el tracker congelado. Accuracy por track en `test` 0.627 (sin altitud); pendiente mejorar el recall (>0.75).
 - **Pendiente**: reducir tracks fantasma de radar con clase dron y congelar para `eval`. Solo-azimut ya está probado y descartado como mejora; sus actualizaciones siguen generando líneas radiales.
 
-## Clasificación
+## Clasificación (tipo de ala)
 
 El tracker no asigna clase final y deja `classification=Unknown`; solo exporta `sensor_class_hint` para trazabilidad. La salida genérica y el contrato del sidecar `reports/classification.parquet` están en [Salida de tracks](#salida-de-tracks). `src/classify.py` solo normaliza la clase del sensor para asociación/fusión interna.
 
-`src/wing_classifier.py` es un baseline cinemático a nivel de **vuelo** (no de track) entrenado con `ground_truth.parquet` y validado `leave-one-flight-out`: accuracy 0.909, balanced accuracy 0.940, macro-F1 0.889 y ROC-AUC 0.980 en 33 vuelos; a nivel de ventana de 30 s, 0.863/0.856/0.852/0.900 en 633 ventanas. Sin altitud (más robusto para `eval`, donde la altitud está sesgada): 0.879/0.878/0.847/0.935 a nivel de vuelo. Es una base razonable para clasificación, pero **no está integrado todavía**: falta el glue track→features→modelo y decidir qué hacer con tracks cortos (<12 s) y con la altitud sesgada de `eval`. Requiere `scikit-learn` (ya en `requirements.txt`).
+**Alcance implementado**: un clasificador cinemático **binario de tipo de ala**: `Fixed Wing UAS` vs `Rotary Wing UAS`. No cubre el resto del vocabulario de la plantilla: no detecta `UAS Transmitter`, `Non-drone`, modelo, fabricante ni identidad. Por eso la columna `classification` del Excel solo toma `Fixed Wing UAS`, `Rotary Wing UAS` o `Unknown` (este último para tracks sin ventana suficiente o sin tramo aéreo). El nombre `wing_classifier` refleja ese alcance, no una clasificación completa.
+
+**Qué hace el código** (`src/wing_classifier.py`):
+
+- `build_window_dataset`: agrupa `ground_truth.parquet` por `flight_id`, descarta vuelos en tierra/cortos y etiqueta cada vuelo con `model_types`.
+- `filter_and_trim_airborne` + `extract_windows_for_flight`: recorta tierra, remuestrea a 1 Hz, suaviza con Savitzky-Golay y calcula features en ventanas de 30 s.
+- Features: velocidad horizontal (p10/p50/p95, CV, hover, slow), vertical y ángulo de ascenso, aceleración, curvatura, radio de giro, yaw rate, consistencia de giro, rectitud y, opcionalmente, altitud.
+- `train_final_model`: regresión logística con `RobustScaler` y pesos balanceados por vuelo; se guarda en `models/wing_classifier.joblib`.
+- `extract_track_windows` + `predict_track_classes`: aplica el mismo cálculo a cada `(split_group, track_id)` de `reports/tracks.parquet` y agrega `p_fw` por track.
+- `run_classification`: entrena, guarda el modelo, predice y escribe el sidecar; no toca `tracks.parquet`.
+
+`src/wing_classifier.py` se entrena con todos los vuelos de `test` de `ground_truth.parquet` y se valida `leave-one-flight-out`: accuracy 0.909, balanced accuracy 0.940, macro-F1 0.889 y ROC-AUC 0.980 en 33 vuelos; a nivel de ventana de 30 s, 0.863/0.856/0.852/0.900 en 633 ventanas. Sin altitud (default, más robusto para `eval`, donde la altitud está sesgada): 0.879/0.878/0.847/0.935 a nivel de vuelo.
+
+`classify` entrena el modelo final, lo guarda en `models/wing_classifier.joblib`, extrae las mismas ventanas cinemáticas de 30 s por `(split_group, track_id)` desde `(n,e,u,ts_ms)` y escribe `reports/classification.parquet` con `split_group`, `track_id`, `classification`, `classification_confidence` (y `n_windows`/`p_fw` para auditar). Los tracks sin tramo aéreo suficiente (<12 s o <5 puntos) quedan en `Unknown`/0.0. `submit` mezcla el sidecar sin cambios.
+
+En `test`, comparando con el GT a ≤50 m: 67 tracks con verdad, accuracy 0.627 (recall Fixed 0.595, Rotary 0.667) sin altitud; con altitud sube a 0.716 pero no se usa por el sesgo de `eval`. El modelo está integrado y entrega clase de ala, pero el recall aún queda por debajo del objetivo (>0.75) y no hay clases fuera de ala fija/rotatoria.
 
 ```bash
-python -m src.wing_classifier              # con altitud
-python -m src.wing_classifier --no-altitude # solo cinemática
+python -m src.cli classify                  # entrena y escribe reports/classification.parquet
+python -m src.wing_classifier              # reporte LOFO con altitud
+python -m src.wing_classifier --no-altitude # reporte LOFO solo cinemática
 ```
 
 ## Identificación
@@ -655,7 +673,7 @@ No hay umbrales mínimos para las métricas que debamos superar, pero los siguie
 |---|---|---:|---|---|---|
 | Tracking | GOSPA ($c=50$ m, $p=2$) | 0.4 | 20–100 m | < 50 m | 69.1–86.4 m (media 77.2) |
 | Identificación | Recall | 0.2 | 0.50–0.90 | > 0.70 | pendiente |
-| Clasificación | Recall | 0.1 | 0.60–0.90 | > 0.75 | pendiente |
+| Clasificación (ala) | Recall | 0.1 | 0.60–0.90 | > 0.75 | 0.627 (test, por track) |
 | Fusión | Acierto de metadatos | 0.3 | 0.50–0.80 | > 0.70 | pendiente |
 
 Los valores “típicos” son orientativos y dependen del dataset y del umbral de GOSPA. Los criterios internos se fijan con los folds de `test` y se congelan antes de `eval`.
@@ -692,7 +710,7 @@ Criterio: un default se acepta si sale de una medida del dataset, de una cota f�
 - **`σ` de sensor**: reportado por detección; si falta, calibrado con detecciones de `test` emparejadas al GT. No se ajusta con GOSPA.
 - **Movimiento, gating y ciclo de vida**: ajustados en `test`.
 - **Pesos de asociación y `max_tentative_misses`**: pendientes de ajustar.
-- **Postfiltro**: activo en el baseline (`tube_merge` + `stitch_fragments` + `small_track_prune` + `altitude` + `track_classifier`); **geometría**: inactiva. **Clasificación**: placeholder.
+- **Postfiltro**: activo en el baseline (`tube_merge` + `stitch_fragments` + `small_track_prune` + `altitude` + `track_classifier`); **geometría**: inactiva. **Clasificación**: activa por sidecar (`classify`), sin tocar el tracker.
 - **Límites de `σ`, radio y velocidad**: cotas físicas/geométricas del escenario.
 - **Prefiltro**: activo en el baseline; quita `Unknown`, `cyber` y detecciones con `det_conf<0.9`. El resto de filtros queda disponible pero desactivado.
 - **Scores de sensor**: `det_conf` y `class_conf` no son fiables por detección; el tipo de sensor y la clase normalizada sí discriminan.
@@ -718,7 +736,8 @@ Hecho: auditoría, diagnóstico reproducible, README sincronizado, `evaluation.g
 - Añadir RTS como postfiltro opcional; solo reduce localización, no cardinalidad.
 - Ajustar `tube_merge` si se quiere usar: con radios conservadores no cambia GOSPA; con radios grandes puede fusionar drones reales.
 - Congelar `config.yaml`, ejecutar `eval` una vez, generar los 3 Excel y cerrar el README.
-- Resolver clasificación, identificación y metadatos: votar por track, decidir amigo/enemigo por serial y rellenar la ficha técnica (modelo, protocolo, banda).
+- **Hecho**: clasificación integrada (`classify` → `reports/classification.parquet`), con modelo cinemático persistido y sidecar consumido por `submit`. Queda subir el recall de clasificación por track (>0.75).
+- Resolver identificación y metadatos: decidir amigo/enemigo por serial y rellenar la ficha técnica (modelo, protocolo, banda).
 - `det_conf` ya filtra en el prefiltro; queda conectarlo al coste de asociación o al peso de `R`, y `class_conf` al voto de clasificación.
 - Añadir tests automáticos con pytest.
 - Crear el documento compartido (p. ej. Drive) con brainstorming de familias de modelos por tarea, incluyendo **prefiltro**, **postfiltro**, **feature engineering**, reglas analíticas, **modelos**, reducción/filtrado, zoo de candidatos, **SOTA** e ideas a mantener/descartar.

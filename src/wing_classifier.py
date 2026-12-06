@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import joblib
 import numpy as np
 import pandas as pd
 import yaml
@@ -602,6 +603,232 @@ def run_lofo_evaluation(
         importances = []
 
     return win_results, flight_results, importances
+
+
+# ---------------------------------------------------------------------------
+# Modelo final persistido y sidecar `reports/classification.parquet`
+# ---------------------------------------------------------------------------
+
+DEFAULT_WING_OPTIONS: dict[str, Any] = {
+    "model_path": "models/wing_classifier.joblib",
+    "retrain": True,
+    "use_altitude": False,
+    "threshold": 0.5,
+    "aggregate": "mean",
+    "window_sec": 30.0,
+    "stride_sec": 30.0,
+    "min_window_sec": 12.0,
+    "resample_dt": 1.0,
+    "max_gap_sec": 10.0,
+    "model_name": "logreg",
+    "logreg_c": 0.5,
+}
+
+
+def wing_options(cfg: Any) -> dict[str, Any]:
+    """Lee el bloque `classification.wing` de `config.yaml` con defaults."""
+    section = (cfg.data.get("classification") or {}).get("wing") or {}
+    return {**DEFAULT_WING_OPTIONS, **section}
+
+
+def classifier_config_from_options(
+    gt_path: Path,
+    config_path: Path | None,
+    options: dict[str, Any],
+) -> ClassifierConfig:
+    return ClassifierConfig(
+        gt_path=gt_path,
+        config_path=config_path,
+        window_sec=float(options["window_sec"]),
+        stride_sec=float(options["stride_sec"]),
+        min_window_sec=float(options["min_window_sec"]),
+        resample_dt=float(options["resample_dt"]),
+        max_gap_sec=float(options["max_gap_sec"]),
+        model_name=str(options["model_name"]),
+        logreg_c=float(options["logreg_c"]),
+        use_altitude=bool(options["use_altitude"]),
+    )
+
+
+def feature_columns(use_altitude: bool) -> list[str]:
+    return list(KINEMATIC_FEATURES) + (list(ALTITUDE_FEATURES) if use_altitude else [])
+
+
+def train_final_model(
+    gt_df: pd.DataFrame,
+    cfg: ClassifierConfig,
+) -> tuple[dict[str, Any], pd.DataFrame, list[dict[str, Any]]]:
+    """Ajusta el modelo final sobre todos los vuelos de `gt_df` (solo `test`)."""
+    if "split" in gt_df.columns:
+        gt_df = gt_df[gt_df["split"] == "test"]
+    model_types = load_model_types(cfg.config_path)
+    win_df, dropped = build_window_dataset(gt_df, model_types, cfg)
+    if win_df.empty or win_df["label"].nunique() < 2:
+        raise RuntimeError("No hay suficientes vuelos de `test` para entrenar el modelo de ala.")
+
+    columns = feature_columns(cfg.use_altitude)
+    X = win_df[columns].to_numpy(dtype=np.float64)
+    y = (win_df["label"] == FIXED_WING_LABEL).astype(int).to_numpy()
+    groups = win_df["flight_id"].to_numpy()
+
+    pipe = _make_pipeline(cfg)
+    weights = _balanced_flight_weights(y, groups)
+    pipe.fit(X, y, clf__sample_weight=weights)
+
+    payload = {
+        "pipeline": pipe,
+        "feature_names": columns,
+        "use_altitude": cfg.use_altitude,
+        "model_name": cfg.model_name,
+        "trained_windows": int(len(win_df)),
+        "trained_flights": int(win_df["flight_id"].nunique()),
+        "trained_fixed_flights": int(win_df.loc[win_df["label"] == FIXED_WING_LABEL, "flight_id"].nunique()),
+        "trained_rotary_flights": int(win_df.loc[win_df["label"] == ROTARY_WING_LABEL, "flight_id"].nunique()),
+    }
+    return payload, win_df, dropped
+
+
+def save_model(payload: dict[str, Any], path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    joblib.dump(payload, path)
+
+
+def load_model(path: Path) -> dict[str, Any]:
+    return joblib.load(path)
+
+
+def extract_track_windows(tracks: pd.DataFrame, cfg: ClassifierConfig) -> pd.DataFrame:
+    """Extrae ventanas cinemáticas por `(split_group, track_id)` desde `tracks.parquet`."""
+    rows: list[dict[str, Any]] = []
+    for (split_group, track_id), group in tracks.groupby(
+        ["split_group", "track_id"], sort=False
+    ):
+        raw = _prep_raw_track(group)
+        if raw.empty:
+            continue
+        airborne, _reason = filter_and_trim_airborne(raw, cfg)
+        if airborne is None:
+            continue
+        for feats in extract_windows_for_flight(airborne, cfg):
+            rows.append(
+                {
+                    "split_group": split_group,
+                    "track_id": track_id,
+                    **feats,
+                }
+            )
+    return pd.DataFrame(rows)
+
+
+def predict_track_classes(
+    tracks: pd.DataFrame,
+    payload: dict[str, Any],
+    cfg: ClassifierConfig,
+    threshold: float = 0.5,
+    aggregate: str = "mean",
+) -> pd.DataFrame:
+    """Predice la clase de ala por track y agrega sus ventanas."""
+    base = (
+        tracks[["split_group", "track_id"]]
+        .drop_duplicates()
+        .reset_index(drop=True)
+    )
+    windows = extract_track_windows(tracks, cfg)
+    if windows.empty:
+        base["classification"] = UNKNOWN_LABEL
+        base["classification_confidence"] = 0.0
+        base["n_windows"] = 0
+        base["p_fw"] = np.nan
+        return base
+
+    columns = list(payload["feature_names"])
+    pipe = payload["pipeline"]
+    windows = windows.copy()
+    windows["p_fw"] = pipe.predict_proba(
+        windows[columns].to_numpy(dtype=np.float64)
+    )[:, 1]
+
+    grouped = windows.groupby(["split_group", "track_id"], sort=False)["p_fw"]
+    aggregated = grouped.agg(aggregate).rename("p_fw").reset_index()
+    counts = grouped.size().rename("n_windows").reset_index()
+
+    merged = (
+        base.merge(aggregated, on=["split_group", "track_id"], how="left")
+        .merge(counts, on=["split_group", "track_id"], how="left")
+    )
+    p_fw = merged["p_fw"].to_numpy(dtype=np.float64)
+    is_fixed = p_fw >= threshold
+    merged["classification"] = np.where(is_fixed, FIXED_WING_LABEL, ROTARY_WING_LABEL)
+    merged["classification_confidence"] = np.where(is_fixed, p_fw, 1.0 - p_fw)
+    no_prediction = ~np.isfinite(p_fw)
+    merged.loc[no_prediction, "classification"] = UNKNOWN_LABEL
+    merged.loc[no_prediction, "classification_confidence"] = 0.0
+    merged["n_windows"] = merged["n_windows"].fillna(0).astype(int)
+    return merged[
+        [
+            "split_group",
+            "track_id",
+            "classification",
+            "classification_confidence",
+            "n_windows",
+            "p_fw",
+        ]
+    ]
+
+
+def run_classification(cfg: Any) -> dict[str, Any]:
+    """Entrena/carga el modelo de ala y escribe `reports/classification.parquet`."""
+    options = wing_options(cfg)
+    if not bool(options.get("enabled", True)):
+        return {"enabled": False, "output": None}
+    gt_path = cfg.interim / "ground_truth.parquet"
+    tracks_path = cfg.reports / "tracks.parquet"
+    model_path = Path(str(options["model_path"]))
+    if not model_path.is_absolute():
+        model_path = cfg.root / model_path
+
+    classifier_cfg = classifier_config_from_options(gt_path, cfg.path, options)
+
+    if not bool(options["retrain"]) and model_path.exists():
+        payload = load_model(model_path)
+        trained = {"loaded": str(model_path)}
+    else:
+        gt_df = pd.read_parquet(gt_path)
+        payload, win_df, dropped = train_final_model(gt_df, classifier_cfg)
+        save_model(payload, model_path)
+        trained = {
+            "model": str(model_path),
+            "windows": int(len(win_df)),
+            "flights": int(win_df["flight_id"].nunique()),
+            "fixed_flights": int(win_df.loc[win_df["label"] == FIXED_WING_LABEL, "flight_id"].nunique()),
+            "rotary_flights": int(win_df.loc[win_df["label"] == ROTARY_WING_LABEL, "flight_id"].nunique()),
+            "dropped_flights": int(len(dropped)),
+        }
+
+    tracks = pd.read_parquet(tracks_path)
+    sidecar = predict_track_classes(
+        tracks,
+        payload,
+        classifier_cfg,
+        threshold=float(options["threshold"]),
+        aggregate=str(options["aggregate"]),
+    )
+    output = cfg.reports / "classification.parquet"
+    sidecar.to_parquet(output, index=False)
+
+    n_tracks = int(len(sidecar))
+    counts = sidecar["classification"].value_counts().to_dict()
+    return {
+        "output": str(output),
+        "trained": trained,
+        "tracks": n_tracks,
+        "classification": {
+            "fixed": int(counts.get(FIXED_WING_LABEL, 0)),
+            "rotary": int(counts.get(ROTARY_WING_LABEL, 0)),
+            "unknown": int(counts.get(UNKNOWN_LABEL, 0)),
+        },
+        "tracks_with_windows": int((sidecar["n_windows"] > 0).sum()),
+    }
 
 
 # ---------------------------------------------------------------------------

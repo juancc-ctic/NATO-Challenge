@@ -356,7 +356,7 @@ postfilter:
     keep: earliest              # earliest | longest | hits
 
 # Pesos y umbrales para clasificar por voto de sensores.
-# Placeholder: el tracker actual no usa esta sección.
+# `sensor_weights` sigue siendo placeholder; el sidecar usa el bloque `wing`.
 classification:
   sensor_weights:
     cyber: 1.5
@@ -370,6 +370,23 @@ classification:
   min_total_weight: 0.5
   # Tiempo mínimo para cambiar de clase.
   hysteresis_s: 5.0
+  # Clasificador cinemático de tipo de ala → reports/classification.parquet.
+  wing:
+    enabled: true
+    model_path: models/wing_classifier.joblib
+    # Reentrenar con ground_truth (solo test) en cada `classify`.
+    retrain: true
+    # Altitud sesgada en eval: por defecto solo cinemática.
+    use_altitude: false
+    threshold: 0.5
+    aggregate: mean
+    window_sec: 30.0
+    stride_sec: 30.0
+    min_window_sec: 12.0
+    resample_dt: 1.0
+    max_gap_sec: 10.0
+    model_name: logreg
+    logreg_c: 0.5
 
 # Preasignación de etiquetas: emparejar detecciones de test con el dron GT.
 labels:

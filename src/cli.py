@@ -31,7 +31,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m src.cli")
     parser.add_argument(
         "command",
-        choices=["check", "inventory", "etl", "splits", "labels", "track", "evaluate", "submit", "all"],
+        choices=["check", "inventory", "etl", "splits", "labels", "track", "evaluate", "classify", "submit", "all"],
     )
     parser.add_argument("--config", default="config.yaml")
     parser.add_argument("--split", choices=["test", "eval"], default=None)
@@ -119,6 +119,12 @@ def main(argv: list[str] | None = None) -> int:
         _print(result)
         return 0
 
+    if args.command == "classify":
+        from src.wing_classifier import run_classification
+
+        _print(run_classification(cfg))
+        return 0
+
     if args.command == "submit":
         tracks = pd.read_parquet(cfg.reports / "tracks.parquet")
         result = run_submission(tracks, cfg, split=args.split)
@@ -133,6 +139,9 @@ def main(argv: list[str] | None = None) -> int:
     tracks = run_tracker(result.detections, cfg)
     tracks.to_parquet(cfg.reports / "tracks.parquet", index=False)
     metrics = run_evaluation(tracks, result.ground_truth, cfg)
+    from src.wing_classifier import run_classification
+
+    classification = run_classification(cfg)
     submission = run_submission(tracks, cfg, split=args.split)
     _print(
         {
@@ -161,6 +170,7 @@ def main(argv: list[str] | None = None) -> int:
                 "false_track_ratio": metrics["false_track_ratio"],
                 "id_switches": metrics["id_switches"],
             },
+            "classification": classification,
             "submission": {
                 "n_written": submission["n_written"],
                 "stages": submission["stages"],
