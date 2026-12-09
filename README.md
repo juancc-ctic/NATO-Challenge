@@ -469,12 +469,12 @@ El orden importa: cada paso recibe la salida del anterior. El relleno de huecos 
 
 ### Tracks autorreportados (cyber/RF)
 
-`src/selfreport.py`, grupo top-level `selfreport:` (desactivado por defecto). Tras el postfiltro y antes de renumerar, construye un track por serial con las posiciones que emite el propio dron (cyber DroneID/Remote ID y RF con posición, p. ej. ILYS), sin pasar por el prefiltro, y lo fusiona con el EKF: los puntos EKF a ≤`absorb_radius_m` en horizontal se absorben y un track EKF que pierde ≥`absorb_track_ratio` de su solape se elimina.
+`src/selfreport.py`, grupo top-level `selfreport:` (**activo en el baseline**). Tras el postfiltro y antes de renumerar, construye un track por serial con las posiciones que emite el propio dron (cyber DroneID/Remote ID y RF con posición, p. ej. ILYS), sin pasar por el prefiltro (también en iteraciones donde el EKF se queda sin detecciones), y lo fusiona con el EKF: los puntos EKF a ≤`absorb_radius_m` en horizontal se absorben y un track EKF que pierde ≥`absorb_track_ratio` de su solape se elimina.
 
 - Solo filas `Rotary Wing UAS` con serial: `Non-drone` es el home point y `UAS Transmitter` el piloto (~330 m del dron).
 - Cyber llega ~1 s tarde (`latency_ms_by_type`); STUG da altura sobre despegue (`agl`), CEQX altitud absoluta (`msl`, 0 = ausente), RF sin altitud (toma la del mismo serial a ≤`altitude_fill_s`, si no `default_agl_m`).
 - Posición repetida exacta: solo vale `stale_s`. Seriales Remote ID `1581…` se normalizan al serial DroneID.
-- En `test` (rejilla completa, c=50): 72.84 → **72.43**; vacío 69.46. Techo bajo: solo cubre ~2 % del tiempo-dron del GT y ve drones fuera del GT (S3:I3 empeora). Evidencia en `reports/cyber_rf/`.
+- En `test` (rejilla completa, c=50): solo sobre la config antigua 72.84 → **72.43**; en el baseline actual aporta 68.78 → **68.52**; vacío 69.46. Techo bajo: solo cubre ~2 % del tiempo-dron del GT y ve drones fuera del GT (S3:I3 empeora). Evidencia en `reports/cyber_rf/`.
 
 ### Geometría y observabilidad: $J$ (matriz de información)
 
@@ -758,9 +758,11 @@ Criterio: un default se acepta si sale de una medida del dataset, de una cota f�
 - **`σ` de sensor**: reportado por detección; si falta, calibrado con detecciones de `test` emparejadas al GT. No se ajusta con GOSPA.
 - **Movimiento, gating y ciclo de vida**: ajustados en `test`.
 - **Pesos de asociación y `max_tentative_misses`**: pendientes de ajustar.
+- **Calibración radar y tracks cyber/RF**: activos en el baseline; correcciones ajustadas en `test` (LOIO para medir, todo `test` para `eval`).
+- **Excel**: `submission.min_altitude_m: 65` recorta alturas bajo tierra.
 - **Postfiltro**: activo en el baseline (`tube_merge` + `stitch_fragments` + `small_track_prune` + `altitude`; `track_classifier` desactivado); **geometría**: inactiva. **Clasificación**: activa por sidecar (`classify`), sin tocar el tracker.
 - **Límites de `σ`, radio y velocidad**: cotas físicas/geométricas del escenario.
-- **Prefiltro**: activo en el baseline; quita `Unknown`, `cyber` y detecciones con `det_conf<0.9`. El resto de filtros queda disponible pero desactivado.
+- **Prefiltro**: activo en el baseline; quita `Unknown`, `cyber` (que entra solo por los tracks propios) y detecciones con `det_conf<0.9`. El resto de filtros queda disponible pero desactivado.
 - **Scores de sensor**: `det_conf` y `class_conf` no son fiables por detección; el tipo de sensor y la clase normalizada sí discriminan.
 
 La calibración de `σ` usa `test` (único GT) y no se ajusta con GOSPA; sin prefiltro cuesta 87.76 frente a 83.78 del baseline anterior, aceptado por robustez. Con la config actual el baseline es 68.52 (rejilla completa). Con datos o sensores nuevos hay que recalibrar.
