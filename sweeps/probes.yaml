@@ -1,0 +1,3 @@
+- {name: base}
+- {name: only_selfreport, set: {prefilter.keep_sensor_ids: [NONE]}}
+- {name: empty, set: {prefilter.keep_sensor_ids: [NONE], selfreport.enabled: false}}

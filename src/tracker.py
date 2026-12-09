@@ -727,14 +727,25 @@ def run_tracker(detections: pd.DataFrame, cfg: Any) -> pd.DataFrame:
     selfreport_enabled = bool(_subcfg(tracker_cfg, "selfreport").get("enabled", False))
     # Prefiltro: limpia y descarta detecciones no plausibles.
     frame = preprocess_detections(detections, tracker_cfg)
+    output: list[pd.DataFrame] = []
+    # Iteraciones sin detecciones para el EKF: solo tracks cyber/RF propios.
+    ekf_groups = set(frame["split_group"].unique()) if not frame.empty else set()
+    if selfreport_enabled:
+        for split_group in detections["split_group"].unique():
+            if split_group in ekf_groups:
+                continue
+            raw_group = detections[detections["split_group"] == split_group]
+            own = build_selfreport_tracks(raw_group, tracker_cfg, grid_ms)
+            if own is not None and not own.empty:
+                own = merge_selfreport(pd.DataFrame(columns=TRACK_COLUMNS), own, tracker_cfg)
+                output.append(_renumber_track_ids(own))
     if frame.empty:
-        return pd.DataFrame(columns=TRACK_COLUMNS)
+        return pd.concat(output, ignore_index=True) if output else pd.DataFrame(columns=TRACK_COLUMNS)
     # Latencia: adelanta/retrasa el reloj de sensores conocidos antes de asociar.
     frame = _apply_latency_offsets(frame, tracker_cfg)
     # Calibración por sensor: azimut, rango y altura.
     frame = apply_radar_calibration_post(frame, tracker_cfg)
     frame = frame.sort_values(["split_group", "ts_ms", "sensor_id"])
-    output: list[pd.DataFrame] = []
     # Cada split_group es una iteración independiente.
     for split_group, group in frame.groupby("split_group", sort=False):
         timestamps = np.sort(group["ts_ms"].unique())
