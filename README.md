@@ -467,6 +467,15 @@ Umbral 0.3: GOSPA 78.97 → **78.85** (CV), recall igual, falsos 0.622 → **0.6
 
 El orden importa: cada paso recibe la salida del anterior. El relleno de huecos no sustituye al remuestreo: el remuestreo predice con `F`, mientras que `fill_gaps` interpola observaciones. El suavizado y el filtro de plausibilidad son opcionales porque pueden sesgar o eliminar tracks reales; se activan solo tras validarlos en test. En el baseline, el orden es `tube_merge` → `stitch_fragments` → `small_track_prune` → `altitude` → `track_classifier`: `tube_merge` deja los tracks limpios para el stitching; `stitch_fragments` mantiene la identidad; `small_track_prune` elimina fragmentos cortos y aislados; `altitude` elimina los tracks que no suben de 15 m o pasan de 500 m; `track_classifier` va al final. Una mejora futura es un suavizado RTS sobre el estado completo, que necesita guardar velocidad y covarianzas de predicción.
 
+### Tracks autorreportados (cyber/RF)
+
+`src/selfreport.py`, grupo top-level `selfreport:` (desactivado por defecto). Tras el postfiltro y antes de renumerar, construye un track por serial con las posiciones que emite el propio dron (cyber DroneID/Remote ID y RF con posición, p. ej. ILYS), sin pasar por el prefiltro, y lo fusiona con el EKF: los puntos EKF a ≤`absorb_radius_m` en horizontal se absorben y un track EKF que pierde ≥`absorb_track_ratio` de su solape se elimina.
+
+- Solo filas `Rotary Wing UAS` con serial: `Non-drone` es el home point y `UAS Transmitter` el piloto (~330 m del dron).
+- Cyber llega ~1 s tarde (`latency_ms_by_type`); STUG da altura sobre despegue (`agl`), CEQX altitud absoluta (`msl`, 0 = ausente), RF sin altitud (toma la del mismo serial a ≤`altitude_fill_s`, si no `default_agl_m`).
+- Posición repetida exacta: solo vale `stale_s`. Seriales Remote ID `1581…` se normalizan al serial DroneID.
+- En `test` (rejilla completa, c=50): 72.84 → **72.43**; vacío 69.46. Techo bajo: solo cubre ~2 % del tiempo-dron del GT y ve drones fuera del GT (S3:I3 empeora). Evidencia en `reports/cyber_rf/`.
+
 ### Geometría y observabilidad: $J$ (matriz de información)
 
 La información total de una ventana es:

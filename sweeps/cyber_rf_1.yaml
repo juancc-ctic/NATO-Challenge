@@ -1,0 +1,4 @@
+- {name: base}
+- {name: sr, set: {selfreport.enabled: true}}
+- {name: sr_noabsorb, set: {selfreport.enabled: true, selfreport.absorb_radius_m: 0.0, selfreport.absorb_track_ratio: 1.0}}
+- {name: sr_r100, set: {selfreport.enabled: true, selfreport.absorb_radius_m: 100.0}}

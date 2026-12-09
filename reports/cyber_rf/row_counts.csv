@@ -1,0 +1,10 @@
+split_group,cyber,rf,usable_selfreport
+test:S1:I1,278,195,247
+test:S2:I2,387,279,104
+test:S3:I1,0,337,52
+test:S3:I2,0,80,0
+test:S3:I3,171,269,115
+test:S4:I4,304,330,114
+eval:Dataset_I:S1:I3,839,535,392
+eval:Dataset_II:S2:I1,415,350,114
+eval:Dataset_III:S2:I3,3134,753,1118
