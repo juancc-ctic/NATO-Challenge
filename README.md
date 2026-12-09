@@ -260,6 +260,30 @@ Algunos sensores entregan la detección con retraso: su `ts_ms` no coincide con 
 
 En el baseline está activo solo para el radar `UXYJ` con `-3.5 s`, que es el caso consistente en `test`. Corregir también `LJJX` no cambió el GOSPA, así que se deja fuera. Resultado: GOSPA 79.09 → **79.04**, recall 0.136 → **0.137**, falsos 0.627 → **0.625**; IDs 63. Está en `src/tracker.py` (`_apply_latency_offsets`).
 
+### Calibración radar por sensor y mapa de clutter
+
+`tracker.radar_calibration` (`src/radar_calibration.py`, **desactivado por defecto**). El error radar no es un sesgo de traslación grande: es una **rotación de azimut** estable por sensor y, sobre todo, un **sesgo vertical** de −10 a −75 m (el GOSPA es 3D). Corrección por `sensor_id` respecto a la posición del sensor: `az_deg`, `range_m`, altura en forma `u' = u + (sensor_alt_ref_m − sensor_alt_m)` (NYTF declara a veces 2 m de altitud propia en vez de ~79 m) y σ residual por sensor (`sigma_h_m`, `sigma_u_m`). El mapa de clutter (sin GT) quita celdas de 25 m ocupadas en ≥20 % de los intervalos de 10 s del sensor.
+
+| Sensor | Δaz (°) | σ_h / σ_u tras corregir (m) |
+|---|---|---|
+| `*_NYTF` | −1.7 / −1.9 | 5–9 / 10–28 |
+| `Delta_EGOI` | −1.0 | 5 / 18 |
+| `Charlie_IUKL` | +1.1 | 12 / 27 |
+
+Ajuste con GT de `test` (`scripts/fit_radar_calibration.py`) en `reports/radar_calibration/corrections.yaml`: leave-one-iteration-out (`split_group_corrections`) para medir en `test` y `corrections` con todo `test` para `eval`. Se activa con `enabled: true`, `corrections_file: reports/radar_calibration/corrections.yaml`, `apply: [horizontal, vertical, sigma]` y `sigma_scale: 0.75`.
+
+GOSPA sobre la rejilla oficial completa (no comparable con la tabla de **Probado**, que solo puntuaba timestamps con tracks):
+
+| Variante (LOIO) | GOSPA c=50 | Recall | Falsos/ts |
+|---|---:|---:|---:|
+| Baseline | 72.84 | 0.109 | 0.560 |
+| Salida vacía | 69.46 | 0 | 0 |
+| Horizontal + vertical | 69.84 | 0.151 | 0.386 |
+| + σ por sensor ×0.75 | 69.14 | 0.154 | 0.351 |
+| + mapa de clutter | 69.08 | 0.155 | 0.346 |
+
+Evidencia y aviso sobre huecos de GT interpolados en `reports/radar_calibration/README.md`.
+
 ### Movimiento: $F$ (modelo de movimiento) y $Q$ (ruido del proceso)
 
 `src/motion.py` construye `F` y `Q`. `F` sale de la física de velocidad constante: la posición avanza con la velocidad y la velocidad se mantiene. `Q` modela que la velocidad no es perfectamente constante: se añade una aceleración eficaz $q$ (m/s²) con el bloque de ruido blanco. El baseline usa CWNA con $q=4$ m/s² en horizontal y $q_u=1$ m/s² en vertical; `max_dt_s` recorta solo $Q$, no $F$.
@@ -581,7 +605,7 @@ Probado y revertido: `merge_distance` 15/25/50, `hits_to_confirm` 2/4, `chi2_gat
 - `fusion` se excluye siempre del tracker (`is_test_only`).
 - 87 filas `cyber` de `eval:Dataset_II:S2:I1` no traen `u`; se actualizan en 2D y `u` se propaga con covarianza grande.
 - `σ_az` es un default por tipo, no una medida del sensor; se calibró con las detecciones etiquetadas.
-- El baseline no modela sesgo de sensor ni correlación entre sensores.
+- El baseline no modela sesgo de sensor ni correlación entre sensores; la calibración radar por sensor existe pero está desactivada por defecto.
 - **Iniciación**: 2 sensores dentro de 0.25 s y 30 m; los `Unknown` necesitan 5 hits para confirmar. Corregido.
 - **Merge**: `merge_distance_m=100` puede fusionar drones reales. En S3:I1 el 52 % de los timestamps tiene dos GT a menos de 100 m; aun así, 100 da mejor GOSPA que 15/25/50.
 - **Evaluación**: no se emiten `tentative`; `coast` se emite hasta `max_coast_s=3`. `_positions` usa `nan_to_num(u=0)`.
