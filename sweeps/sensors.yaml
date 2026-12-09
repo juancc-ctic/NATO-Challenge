@@ -1,0 +1,212 @@
+- name: base
+- name: drop_EGOI
+  set:
+    prefilter.drop_sensor_ids:
+    - EGOI
+- name: drop_EUIG
+  set:
+    prefilter.drop_sensor_ids:
+    - EUIG
+- name: drop_IUKL
+  set:
+    prefilter.drop_sensor_ids:
+    - IUKL
+- name: drop_NYTF
+  set:
+    prefilter.drop_sensor_ids:
+    - NYTF
+- name: drop_UXYJ
+  set:
+    prefilter.drop_sensor_ids:
+    - UXYJ
+- name: drop_VKYY
+  set:
+    prefilter.drop_sensor_ids:
+    - VKYY
+- name: drop_QTVS
+  set:
+    prefilter.drop_sensor_ids:
+    - QTVS
+- name: drop_ILYS
+  set:
+    prefilter.drop_sensor_ids:
+    - ILYS
+- name: drop_IKJX
+  set:
+    prefilter.drop_sensor_ids:
+    - IKJX
+- name: drop_MMJJ
+  set:
+    prefilter.drop_sensor_ids:
+    - MMJJ
+- name: drop_GTYT
+  set:
+    prefilter.drop_sensor_ids:
+    - GTYT
+- name: drop_OEPS
+  set:
+    prefilter.drop_sensor_ids:
+    - OEPS
+- name: drop_SMFS
+  set:
+    prefilter.drop_sensor_ids:
+    - SMFS
+- name: drop_ORFH
+  set:
+    prefilter.drop_sensor_ids:
+    - ORFH
+- name: drop_YXAB
+  set:
+    prefilter.drop_sensor_ids:
+    - YXAB
+- name: drop_WVFX
+  set:
+    prefilter.drop_sensor_ids:
+    - WVFX
+- name: drop_NJQL
+  set:
+    prefilter.drop_sensor_ids:
+    - NJQL
+- name: drop_FGIX
+  set:
+    prefilter.drop_sensor_ids:
+    - FGIX
+- name: drop_EMXG
+  set:
+    prefilter.drop_sensor_ids:
+    - EMXG
+- name: droptype_camera
+  set:
+    prefilter.drop_sensor_types:
+    - cyber
+    - camera
+- name: droptype_acoustic
+  set:
+    prefilter.drop_sensor_types:
+    - cyber
+    - acoustic
+- name: droptype_rf
+  set:
+    prefilter.drop_sensor_types:
+    - cyber
+    - rf
+- name: droptype_other
+  set:
+    prefilter.drop_sensor_types:
+    - cyber
+    - other
+- name: droptype_bearing_all
+  set:
+    prefilter.drop_sensor_types:
+    - cyber
+    - camera
+    - acoustic
+    - rf
+- name: droptype_nonradar_all
+  set:
+    prefilter.drop_sensor_types:
+    - cyber
+    - camera
+    - acoustic
+    - rf
+    - other
+- name: radar_only_EGOI
+  set:
+    prefilter.keep_sensor_ids:
+    - EGOI
+- name: radar_EGOI+nonradar
+  set:
+    prefilter.drop_sensor_ids:
+    - NYTF
+    - IUKL
+    - UXYJ
+    - EUIG
+- name: radar_only_NYTF
+  set:
+    prefilter.keep_sensor_ids:
+    - NYTF
+- name: radar_NYTF+nonradar
+  set:
+    prefilter.drop_sensor_ids:
+    - EGOI
+    - IUKL
+    - UXYJ
+    - EUIG
+- name: radar_only_IUKL
+  set:
+    prefilter.keep_sensor_ids:
+    - IUKL
+- name: radar_IUKL+nonradar
+  set:
+    prefilter.drop_sensor_ids:
+    - EGOI
+    - NYTF
+    - UXYJ
+    - EUIG
+- name: radar_only_UXYJ
+  set:
+    prefilter.keep_sensor_ids:
+    - UXYJ
+- name: radar_UXYJ+nonradar
+  set:
+    prefilter.drop_sensor_ids:
+    - EGOI
+    - NYTF
+    - IUKL
+    - EUIG
+- name: radar_only_EUIG
+  set:
+    prefilter.keep_sensor_ids:
+    - EUIG
+- name: radar_EUIG+nonradar
+  set:
+    prefilter.drop_sensor_ids:
+    - EGOI
+    - NYTF
+    - IUKL
+    - UXYJ
+- name: drop_EGOI+NYTF
+  set:
+    prefilter.drop_sensor_ids:
+    - EGOI
+    - NYTF
+- name: drop_EGOI+IUKL
+  set:
+    prefilter.drop_sensor_ids:
+    - EGOI
+    - IUKL
+- name: drop_EGOI+UXYJ
+  set:
+    prefilter.drop_sensor_ids:
+    - EGOI
+    - UXYJ
+- name: drop_NYTF+IUKL
+  set:
+    prefilter.drop_sensor_ids:
+    - NYTF
+    - IUKL
+- name: drop_NYTF+UXYJ
+  set:
+    prefilter.drop_sensor_ids:
+    - NYTF
+    - UXYJ
+- name: drop_IUKL+UXYJ
+  set:
+    prefilter.drop_sensor_ids:
+    - IUKL
+    - UXYJ
+- name: selfreport_off
+  set:
+    selfreport.enabled: false
+- name: selfreport_cyber
+  set:
+    selfreport.sensor_types:
+    - cyber
+- name: selfreport_rf
+  set:
+    selfreport.sensor_types:
+    - rf
+- name: only_selfreport
+  set:
+    prefilter.keep_sensor_ids:
+    - NONE

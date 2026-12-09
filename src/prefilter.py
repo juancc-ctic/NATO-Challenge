@@ -19,6 +19,14 @@ def _subcfg(cfg: Mapping[str, Any] | None, key: str) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
 
 
+def _sensor_matches(sensor_ids: pd.Series, values: list[str]) -> pd.Series:
+    """True si el sensor coincide por id completo o por código tras `_`."""
+    ids = sensor_ids.astype(str)
+    codes = ids.str.split("_").str[-1]
+    wanted = set(values)
+    return ids.isin(wanted) | codes.isin(wanted)
+
+
 def preprocess_detections(
     detections: pd.DataFrame,
     tracker_cfg: Mapping[str, Any] | None,
@@ -77,6 +85,13 @@ def _clean_detections(
     }
     if keep_sensor_types:
         frame = frame[frame["sensor_type"].astype(str).isin(keep_sensor_types)]
+    # Por sensor: acepta el id completo (`Delta_EGOI`) o el código físico (`EGOI`).
+    drop_ids = [str(v) for v in prefilter_cfg.get("drop_sensor_ids", []) or []]
+    if drop_ids:
+        frame = frame[~_sensor_matches(frame["sensor_id"], drop_ids)]
+    keep_ids = [str(v) for v in prefilter_cfg.get("keep_sensor_ids", []) or []]
+    if keep_ids:
+        frame = frame[_sensor_matches(frame["sensor_id"], keep_ids)]
     min_det_conf = prefilter_cfg.get("min_det_conf")
     if min_det_conf is not None:
         frame = frame[frame["det_conf"].fillna(0.0) >= float(min_det_conf)]

@@ -242,7 +242,7 @@ $$
 
 Está en `src/prefilter.py` y se configura en el grupo top-level `prefilter:` de `config.yaml`. Se ejecuta antes de la predicción; su función genérica `preprocess_detections` delega en un método concreto (`range` o `none`).
 
-La limpieza común elimina nodos de fusión (`fusion`, solo test), detecciones no-dron y medidas sin posición ni azimut utilizables. Además puede filtrar por configuración: clase (`drop_class_norm`), clase por sensor (`drop_class_norm_by_sensor`), tipo de sensor (`drop_sensor_types`, `keep_sensor_types`), confianza de detección global o por sensor (`min_det_conf`, `min_det_conf_by_sensor`, `max_det_conf_by_sensor`), confianza de clase (`min_class_conf`) y altitud (`max_alt_m`, `min_alt_m`). El método `range` descarta ecos de posición fuera del radio del escenario:
+La limpieza común elimina nodos de fusión (`fusion`, solo test), detecciones no-dron y medidas sin posición ni azimut utilizables. Además puede filtrar por configuración: clase (`drop_class_norm`), clase por sensor (`drop_class_norm_by_sensor`), tipo de sensor (`drop_sensor_types`, `keep_sensor_types`), sensor concreto por id o código (`drop_sensor_ids`, `keep_sensor_ids`; p. ej. `EGOI`), confianza de detección global o por sensor (`min_det_conf`, `min_det_conf_by_sensor`, `max_det_conf_by_sensor`), confianza de clase (`min_class_conf`) y altitud (`max_alt_m`, `min_alt_m`). El método `range` descarta ecos de posición fuera del radio del escenario:
 
 $$
 r_k = \sqrt{n_k^2 + e_k^2} \leq r_{\max}
@@ -567,6 +567,7 @@ La métrica `c=50` es la principal. El baseline a `c=100` queda solo como refere
 
 - **Una variable cada vez** (51 variantes, config anterior): todo lo conservador mejora y todo lo permisivo empeora; ninguna bate al vacío. Mejores: `max_coast_s=0.5` 70.10, `altitude.max_median_alt_m=200` 70.45, `track_classifier.threshold=0.8` 70.71 (dentro de muestra). Peores: `max_coast_s=10` 75.20, sin filtro `Unknown` 74.69, sin postfiltro 74.29.
 - **Espectro conservador ↔ permisivo** (21 variantes, config anterior): de 94.73 (ultra permisivo) a 69.39 (`C2`: umbral 0.6, coast 1 s, 5 hits, altitud ≤200 m, contorno ≥1000 m), que ya es casi no emitir (recall 0.016). Más conservador converge a 69.46.
+- **Combinaciones de sensores** (48 variantes sobre la config actual, `sweeps/sensors.yaml`): el rango es 68.28–69.66. Quitar sensores no es la palanca: cámara/acústico/RF/`other` casi no cambian nada (no inician tracks); cada radar aporta tracks buenos y falsos a la vez. Mejor: quitar `UXYJ` (68.28, −0.24, dentro del ruido y es radar de `eval`), no se adopta. `S3:I3` solo se acerca al vacío dejando casi sin radar.
 - **Techo de emisión**: con un oráculo que emitiera solo las filas actuales a <c de un GT se llegaría a 67.96. Ser conservador no basta: la mejora grande exige más cobertura (fuentes nuevas), no ajustar el tracker.
 
 **Hallazgos que explican el GOSPA**:
