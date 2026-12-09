@@ -82,8 +82,12 @@ def _cell(value: Any) -> Any:
 def tracks_to_submission(
     tracks: pd.DataFrame,
     origins: dict[str, dict[str, Any]],
+    min_altitude_m: float | None = None,
 ) -> pd.DataFrame:
-    """Convierte tracks internos a filas WGS84 + covarianza NEU por state vector."""
+    """Convierte tracks internos a filas WGS84 + covarianza NEU por state vector.
+
+    `min_altitude_m` recorta la altura elipsoidal por debajo del suelo del sitio.
+    """
     required = {
         "split_group",
         "ts_ms",
@@ -136,7 +140,7 @@ def tracks_to_submission(
             "ts_ms": int(track["ts_ms"]),
             "latitude": float(lat),
             "longitude": float(lon),
-            "altitude_m": float(alt),
+            "altitude_m": float(alt) if min_altitude_m is None else max(float(alt), float(min_altitude_m)),
             "C_nn": float(cov_out[0, 0]),
             "C_ne": float(cov_out[0, 1]),
             "C_nu": float(cov_out[0, 2]),
@@ -299,7 +303,9 @@ def run_submission(
         if group not in origins:
             raise KeyError(f"No hay origen ENU para {group}")
         subset = merged[merged["split_group"] == group] if not merged.empty else merged
-        submission = tracks_to_submission(subset, origins)
+        submission = tracks_to_submission(
+            subset, origins, (cfg.data.get("submission", {}) or {}).get("min_altitude_m")
+        )
         name = iteration.template_file.stem
         if name in used_names:
             name = f"{_safe_name(group)}_{name}"

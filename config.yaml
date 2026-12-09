@@ -515,6 +515,9 @@ evaluation:
 submission:
   # Rejilla fija de 100 ms según README_SubmissionTemplate.pdf §1.1.
   grid_ms: 100
+  # Suelo de altura elipsoidal WGS84 en el Excel, en m (GT mínimo ~64 m; null no recorta).
+  # El radar da puntos bajo tierra (Dataset II hasta -26 m); en test no cambia GOSPA.
+  min_altitude_m: 65.0
   # Valor cuando no se sabe.
   empty_value: Unknown
   # Valor cuando no aplica.
