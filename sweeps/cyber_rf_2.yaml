@@ -1,0 +1,6 @@
+- {name: sr_fill, set: {selfreport.enabled: true}}
+- {name: sr_fill_nofill, set: {selfreport.enabled: true, selfreport.altitude_fill_s: 0.0}}
+- {name: sr_fill_pointwise, set: {selfreport.enabled: true, selfreport.absorb_track_ratio: 1.0}}
+- {name: sr_fill_ratio03, set: {selfreport.enabled: true, selfreport.absorb_track_ratio: 0.3}}
+- {name: sr_fill_r35, set: {selfreport.enabled: true, selfreport.absorb_radius_m: 35.0}}
+- {name: sr_fill_r150, set: {selfreport.enabled: true, selfreport.absorb_radius_m: 150.0}}

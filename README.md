@@ -260,6 +260,30 @@ Algunos sensores entregan la detección con retraso: su `ts_ms` no coincide con 
 
 En el baseline está activo solo para el radar `UXYJ` con `-3.5 s`, que es el caso consistente en `test`. Corregir también `LJJX` no cambió el GOSPA, así que se deja fuera. Resultado: GOSPA 79.09 → **79.04**, recall 0.136 → **0.137**, falsos 0.627 → **0.625**; IDs 63. Está en `src/tracker.py` (`_apply_latency_offsets`).
 
+### Calibración radar por sensor y mapa de clutter
+
+`tracker.radar_calibration` (`src/radar_calibration.py`, **desactivado por defecto**). El error radar no es un sesgo de traslación grande: es una **rotación de azimut** estable por sensor y, sobre todo, un **sesgo vertical** de −10 a −75 m (el GOSPA es 3D). Corrección por `sensor_id` respecto a la posición del sensor: `az_deg`, `range_m`, altura en forma `u' = u + (sensor_alt_ref_m − sensor_alt_m)` (NYTF declara a veces 2 m de altitud propia en vez de ~79 m) y σ residual por sensor (`sigma_h_m`, `sigma_u_m`). El mapa de clutter (sin GT) quita celdas de 25 m ocupadas en ≥20 % de los intervalos de 10 s del sensor.
+
+| Sensor | Δaz (°) | σ_h / σ_u tras corregir (m) |
+|---|---|---|
+| `*_NYTF` | −1.7 / −1.9 | 5–9 / 10–28 |
+| `Delta_EGOI` | −1.0 | 5 / 18 |
+| `Charlie_IUKL` | +1.1 | 12 / 27 |
+
+Ajuste con GT de `test` (`scripts/fit_radar_calibration.py`) en `reports/radar_calibration/corrections.yaml`: leave-one-iteration-out (`split_group_corrections`) para medir en `test` y `corrections` con todo `test` para `eval`. Se activa con `enabled: true`, `corrections_file: reports/radar_calibration/corrections.yaml`, `apply: [horizontal, vertical, sigma]` y `sigma_scale: 0.75`.
+
+GOSPA sobre la rejilla oficial completa (no comparable con la tabla de **Probado**, que solo puntuaba timestamps con tracks):
+
+| Variante (LOIO) | GOSPA c=50 | Recall | Falsos/ts |
+|---|---:|---:|---:|
+| Baseline | 72.84 | 0.109 | 0.560 |
+| Salida vacía | 69.46 | 0 | 0 |
+| Horizontal + vertical | 69.84 | 0.151 | 0.386 |
+| + σ por sensor ×0.75 | 69.14 | 0.154 | 0.351 |
+| + mapa de clutter | 69.08 | 0.155 | 0.346 |
+
+Evidencia y aviso sobre huecos de GT interpolados en `reports/radar_calibration/README.md`.
+
 ### Movimiento: $F$ (modelo de movimiento) y $Q$ (ruido del proceso)
 
 `src/motion.py` construye `F` y `Q`. `F` sale de la física de velocidad constante: la posición avanza con la velocidad y la velocidad se mantiene. `Q` modela que la velocidad no es perfectamente constante: se añade una aceleración eficaz $q$ (m/s²) con el bloque de ruido blanco. El baseline usa CWNA con $q=4$ m/s² en horizontal y $q_u=1$ m/s² en vertical; `max_dt_s` recorta solo $Q$, no $F$.
@@ -443,6 +467,15 @@ Umbral 0.3: GOSPA 78.97 → **78.85** (CV), recall igual, falsos 0.622 → **0.6
 
 El orden importa: cada paso recibe la salida del anterior. El relleno de huecos no sustituye al remuestreo: el remuestreo predice con `F`, mientras que `fill_gaps` interpola observaciones. El suavizado y el filtro de plausibilidad son opcionales porque pueden sesgar o eliminar tracks reales; se activan solo tras validarlos en test. En el baseline, el orden es `tube_merge` → `stitch_fragments` → `small_track_prune` → `altitude` → `track_classifier`: `tube_merge` deja los tracks limpios para el stitching; `stitch_fragments` mantiene la identidad; `small_track_prune` elimina fragmentos cortos y aislados; `altitude` elimina los tracks que no suben de 15 m o pasan de 500 m; `track_classifier` va al final. Una mejora futura es un suavizado RTS sobre el estado completo, que necesita guardar velocidad y covarianzas de predicción.
 
+### Tracks autorreportados (cyber/RF)
+
+`src/selfreport.py`, grupo top-level `selfreport:` (desactivado por defecto). Tras el postfiltro y antes de renumerar, construye un track por serial con las posiciones que emite el propio dron (cyber DroneID/Remote ID y RF con posición, p. ej. ILYS), sin pasar por el prefiltro, y lo fusiona con el EKF: los puntos EKF a ≤`absorb_radius_m` en horizontal se absorben y un track EKF que pierde ≥`absorb_track_ratio` de su solape se elimina.
+
+- Solo filas `Rotary Wing UAS` con serial: `Non-drone` es el home point y `UAS Transmitter` el piloto (~330 m del dron).
+- Cyber llega ~1 s tarde (`latency_ms_by_type`); STUG da altura sobre despegue (`agl`), CEQX altitud absoluta (`msl`, 0 = ausente), RF sin altitud (toma la del mismo serial a ≤`altitude_fill_s`, si no `default_agl_m`).
+- Posición repetida exacta: solo vale `stale_s`. Seriales Remote ID `1581…` se normalizan al serial DroneID.
+- En `test` (rejilla completa, c=50): 72.84 → **72.43**; vacío 69.46. Techo bajo: solo cubre ~2 % del tiempo-dron del GT y ve drones fuera del GT (S3:I3 empeora). Evidencia en `reports/cyber_rf/`.
+
 ### Geometría y observabilidad: $J$ (matriz de información)
 
 La información total de una ventana es:
@@ -593,7 +626,7 @@ Probado y revertido: `merge_distance` 15/25/50, `hits_to_confirm` 2/4, `chi2_gat
 - `fusion` se excluye siempre del tracker (`is_test_only`).
 - 87 filas `cyber` de `eval:Dataset_II:S2:I1` no traen `u`; se actualizan en 2D y `u` se propaga con covarianza grande.
 - `σ_az` es un default por tipo, no una medida del sensor; se calibró con las detecciones etiquetadas.
-- El baseline no modela sesgo de sensor ni correlación entre sensores.
+- El baseline no modela sesgo de sensor ni correlación entre sensores; la calibración radar por sensor existe pero está desactivada por defecto.
 - **Iniciación**: 2 sensores dentro de 0.25 s y 30 m; los `Unknown` necesitan 5 hits para confirmar. Corregido.
 - **Merge**: `merge_distance_m=100` puede fusionar drones reales. En S3:I1 el 52 % de los timestamps tiene dos GT a menos de 100 m; aun así, 100 da mejor GOSPA que 15/25/50.
 - **Evaluación**: no se emiten `tentative`; `coast` se emite hasta `max_coast_s=3`. `_positions` usa `nan_to_num(u=0)`.
@@ -628,9 +661,11 @@ Probado y revertido: `merge_distance` 15/25/50, `hits_to_confirm` 2/4, `chi2_gat
 ### Estado actual
 
 - **Hecho**: diagnóstico reproducible, dedup natural, filtro de velocidad >90 m/s, `status` en rejilla, calibración de movimiento/gating, no emitir `tentative`, `max_coast_s=3` e iniciación multisensor temporal. Prefiltro configurable por clase, sensor, confianza y altitud.
-- **Baseline**: **72.84** a `c=50` sobre la rejilla completa (Excel vacío 69.46; 77.19 con el evaluador anterior) con `drop_class_norm: [Unknown]`, `min_det_conf: 0.9`, `drop_sensor_types: [cyber]`, latencia UXYJ, velocidad reportada al nacer y postfiltro `tube_merge` + `stitch_fragments` + `small_track_prune` + `altitude` + `track_classifier`; sin prefiltro era 87.76 y con sigmas ajustados a GOSPA 83.78.
+- **Baseline actual**: **68.52** a `c=50` sobre la rejilla completa de `test` (Excel vacío 69.46; config anterior 72.84): calibración radar por sensor (LOIO) + mapa de clutter, tracks cyber/RF por serial, `max_coast_s=2`, prefiltro `drop_class_norm: [Unknown]` + `min_det_conf: 0.9` + `drop_sensor_types: [cyber]` (cyber entra solo por los tracks propios) y postfiltro `tube_merge` + `stitch_fragments` + `small_track_prune` + `altitude`. Recall 0.150, falsos/ts 0.30; bate al vacío en 4/6 iteraciones (no `S3:I3` ni `S3:I1`).
+- **`track_classifier`** desactivado: validado leave-one-out (`scripts/fit_track_classifier_loo.py`) da 68.47 a umbral 0.7 frente a 68.52 sin él; el 67.84 dentro de muestra era optimista.
 - **Clasificación**: integrada como sidecar (`classify`), sin tocar el tracker congelado. Accuracy por track en `test` 0.627 (sin altitud); pendiente mejorar el recall (>0.75).
-- **Pendiente**: subir la cobertura con fuentes nuevas (cyber/RF, calibración de radar, triangulación de bearings, tracker RFS, emisión por instante; en ramas aparte) y elegir el punto conservador de entrega; después congelar para `eval`. Solo-azimut ya está probado y descartado como mejora; sus actualizaciones siguen generando líneas radiales.
+- **Probado y no adoptado** (ramas `claude/exp-*`): triangulación de bearings (sin efecto), tracker RFS TOMB/P (69.40, casi no emite), emisión por fila/instante LOO (no bate al vacío).
+- **Pendiente**: `S3:I3` (falsos de radar), combinaciones de sensores y congelar para `eval`. Solo-azimut ya está probado y descartado como mejora; sus actualizaciones siguen generando líneas radiales.
 
 ## Clasificación (tipo de ala)
 

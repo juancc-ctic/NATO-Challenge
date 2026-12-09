@@ -1,0 +1,5 @@
+                        gospa   empty  recall  false_per_ts  ids  n
+variant                                                            
+cal_sigma0.75+clutter  69.084  69.464   0.155         0.346   62  6
+cal_sigma0.75          69.136  69.464   0.154         0.351   62  6
+base                   72.842  69.464   0.109         0.560   40  6

@@ -839,7 +839,12 @@ def _track_classifier(
     classifier_cfg = _subcfg(tracker_cfg, "postfilter").get("track_classifier", {}) or {}
     if not bool(classifier_cfg.get("enabled", True)) or tracks.empty:
         return tracks
+    # Modelo por iteración (validación leave-one-out); si no, el común.
+    by_group = classifier_cfg.get("model_path_by_split_group", {}) or {}
+    groups = tracks["split_group"].astype(str).unique()
     model_path = classifier_cfg.get("model_path", "models/track_classifier.json")
+    if len(groups) == 1 and str(groups[0]) in by_group:
+        model_path = by_group[str(groups[0])]
     model_file = Path(model_path)
     if not model_file.is_absolute():
         model_file = Path(__file__).resolve().parents[1] / model_file

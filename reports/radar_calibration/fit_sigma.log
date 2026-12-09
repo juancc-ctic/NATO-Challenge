@@ -1,0 +1,79 @@
+split_group    sensor_id  sensor_alt_m  n_pairs  az_deg  range_m  sensor_alt_ref_m  sigma_h_m  sigma_u_m
+ test:S3:I2   Bravo_EUIG         30.00      190    0.39    -0.49             42.65       5.82       5.00
+ test:S3:I3   Bravo_EUIG         30.00       32    1.04    72.75             22.67      10.85       5.00
+ test:S4:I4   Bravo_EUIG         30.00     1108    0.16     0.74             37.46       5.00       5.12
+ test:S3:I2   Bravo_NYTF         79.00      479   -1.67    -3.57             67.55      11.46      29.07
+ test:S3:I3   Bravo_NYTF          2.00      435   -1.75    -1.57             50.43       5.76      23.89
+ test:S4:I4   Bravo_NYTF         79.00      296   -1.41    -0.93             74.42      11.33      15.12
+ test:S2:I2 Charlie_IUKL         77.00      269    1.13     4.65            104.50       8.94      14.08
+ test:S3:I2 Charlie_IUKL         77.00      137    1.37     0.06            137.96      17.09      31.23
+ test:S3:I3 Charlie_IUKL         77.00      223    1.13     3.17            103.27      11.56      38.92
+ test:S4:I4 Charlie_IUKL         77.00       95    0.58    -6.86            121.20       7.25      28.83
+ test:S2:I2 Charlie_UXYJ         35.18       62    4.29     8.03             78.20      31.07       8.16
+ test:S1:I1   Delta_EGOI         74.35      259   -0.99    -6.98             76.09       5.00       5.00
+ test:S2:I2   Delta_EGOI         76.20      259   -1.14    -4.26             82.60       5.00       9.22
+ test:S3:I1   Delta_EGOI         70.94     1313   -0.96    -2.85             88.97       5.00      16.57
+ test:S3:I2   Delta_EGOI         71.64     1461   -1.08    -3.10             97.14       5.81      14.53
+ test:S3:I3   Delta_EGOI         74.13      453   -1.06    -4.49             85.48       5.00      22.74
+ test:S3:I2   Delta_EUIG         30.00       45    0.46    -0.27             39.29       5.00       5.00
+ test:S1:I1   Delta_NYTF          2.00      294   -1.94    -2.19             69.98       5.00      11.90
+ test:S2:I2   Delta_NYTF          2.00      547   -1.93    -1.57             75.84       5.00       5.00
+ test:S3:I3   Delta_NYTF          2.00      454   -1.76    -1.48             51.35       5.84      25.40
+ test:S3:I3    Echo_UXYJ         35.18      105   -0.46    15.16             19.58       5.74       8.91
+split_group  n_det  m50_2d_before  m50_3d_before  m50_2d_after  m50_3d_after sensor_id  fit_n_pairs  fit_az_deg  fit_range_m  fit_sensor_alt_ref_m  fit_sigma_h_m  fit_sigma_u_m
+ test:S1:I1    714          0.709          0.375         0.790         0.777       NaN          NaN         NaN          NaN                   NaN            NaN            NaN
+ test:S2:I2   1533          0.714          0.264         0.731         0.667       NaN          NaN         NaN          NaN                   NaN            NaN            NaN
+ test:S3:I1   4031          0.272          0.200         0.328         0.318       NaN          NaN         NaN          NaN                   NaN            NaN            NaN
+ test:S3:I2   5717          0.267          0.210         0.395         0.337       NaN          NaN         NaN          NaN                   NaN            NaN            NaN
+ test:S3:I3   4810          0.295          0.178         0.347         0.309       NaN          NaN         NaN          NaN                   NaN            NaN            NaN
+ test:S4:I4   2318          0.629          0.536         0.642         0.569       NaN          NaN         NaN          NaN                   NaN            NaN            NaN
+Bravo_EUIG:
+  az_deg: 0.207
+  n_pairs: 1306
+  range_m: 0.53
+  sensor_alt_ref_m: 38.11
+  sigma_h_m: 5.0
+  sigma_u_m: 5.68
+Bravo_NYTF:
+  az_deg: -1.673
+  n_pairs: 1211
+  range_m: -1.91
+  sensor_alt_ref_m: 62.53
+  sigma_h_m: 8.94
+  sigma_u_m: 28.12
+Charlie_IUKL:
+  az_deg: 1.141
+  n_pairs: 749
+  range_m: 1.1
+  sensor_alt_ref_m: 108.5
+  sigma_h_m: 11.78
+  sigma_u_m: 27.43
+Charlie_UXYJ:
+  az_deg: 4.293
+  n_pairs: 62
+  range_m: 8.03
+  sensor_alt_ref_m: 78.2
+  sigma_h_m: 31.07
+  sigma_u_m: 8.16
+Delta_EGOI:
+  az_deg: -1.043
+  n_pairs: 3742
+  range_m: -3.55
+  sensor_alt_ref_m: 90.9
+  sigma_h_m: 5.46
+  sigma_u_m: 17.56
+Delta_NYTF:
+  az_deg: -1.893
+  n_pairs: 1313
+  range_m: -1.66
+  sensor_alt_ref_m: 71.94
+  sigma_h_m: 5.0
+  sigma_u_m: 10.33
+Echo_UXYJ:
+  az_deg: -0.458
+  n_pairs: 105
+  range_m: 15.16
+  sensor_alt_ref_m: 19.58
+  sigma_h_m: 5.74
+  sigma_u_m: 8.91
+

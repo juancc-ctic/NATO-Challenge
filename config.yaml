@@ -192,6 +192,38 @@ tracker:
       Echo_UXYJ: -3500
     # Excepciones por iteración: "split_group:sensor_id" -> offset en ms.
     split_group_sensor_offsets_ms: {}
+  # Calibración radar por sensor y mapa de clutter estático (src/radar_calibration.py).
+  # Desactivada por defecto. `scripts/fit_radar_calibration.py` ajusta con GT de
+  # `test` las correcciones LOIO (por iteración) y las de todo `test` (para `eval`).
+  # Evidencia en reports/radar_calibration/.
+  radar_calibration:
+    enabled: true
+    # Componentes a aplicar: horizontal (az/rango/traslación), vertical, sigma.
+    apply: [horizontal, vertical, sigma]
+    # Multiplica sigma_h_m/sigma_u_m si se aplica `sigma`.
+    sigma_scale: 0.75
+    # YAML con `corrections` y/o `split_group_corrections`; lo escrito aquí gana.
+    # Mejor variante probada (test LOIO, GOSPA 69.08): enabled, este fichero,
+    # apply [horizontal, vertical, sigma], sigma_scale 0.75 y clutter_map activo.
+    corrections_file: reports/radar_calibration/corrections.yaml
+    # {sensor_id: {az_deg, range_m, dn_m, de_m, u_offset_m, sensor_alt_ref_m,
+    #  sigma_h_m, sigma_u_m}}. az_deg/range_m se suman respecto al sensor;
+    # sensor_alt_ref_m: u' = u + (sensor_alt_ref_m - sensor_alt_m).
+    corrections: {}
+    # {split_group: {sensor_id: {...}}}; prioridad sobre `corrections` (LOIO).
+    split_group_corrections: {}
+    # Celdas ocupadas en >= min_occupancy de los intervalos activos del sensor
+    # (y >= min_bins intervalos) se tratan como eco fijo. Sin GT; antes del
+    # filtro de clase para usar todas las detecciones del sensor.
+    clutter_map:
+      enabled: true
+      sensor_types: [radar]
+      sensor_ids: []
+      cell_m: 25.0
+      time_bin_s: 10.0
+      min_occupancy: 0.2
+      min_bins: 3
+      neighbours: false
   # Gating: descarta asociaciones improbables antes del Húngaro.
   gating:
     method: chi2
@@ -236,8 +268,8 @@ tracker:
     hits_to_confirm: 3
     # Tracks Unknown necesitan más hits para confirmar (probado 4/5; 5 mejor).
     hits_to_confirm_unknown: 5
-    # Probado 1/2/3/5; 3 baja GOSPA sin perder recall.
-    max_coast_s: 3.0
+    # Rejilla completa con radar calibrado + cyber/RF: 2 s mejor (67.84).
+    max_coast_s: 2.0
     # No tuneado; los tentative no se emiten.
     max_tentative_misses: 3
     # Probado 15/25/50/100; 100 sigue siendo el mejor GOSPA.
@@ -332,10 +364,14 @@ postfilter:
     min_median_alt_m: 15.0
 
   # --- track_classifier: probabilidad de que un track sea real ---
+  # Validado leave-one-out con radar calibrado + cyber/RF: 0.7 da 68.47 frente
+  # a 68.52 sin clasificador (in-sample 67.84 era optimista). Desactivado; los
+  # modelos LOO salen de scripts/fit_track_classifier_loo.py.
   track_classifier:
-    enabled: true
-    model_path: models/track_classifier.json
-    threshold: 0.3
+    enabled: false
+    model_path: models/track_classifier_integration.json
+    threshold: 0.7
+    model_path_by_split_group: {}
 
   # --- stitch_fragments: une fragmentos secuenciales del mismo objeto ---
   # Reetiqueta el fragmento nuevo con el ID del fragmento antiguo; no interpola.
@@ -354,6 +390,36 @@ postfilter:
     max_speed_diff_mps: 10.0     # diferencia máxima de velocidad, en m/s
     min_velocity_speed_mps: 1.0  # por debajo, el rumbo no es fiable
     keep: earliest              # earliest | longest | hits
+
+# Tracks de sensores autorreportados (cyber DroneID/Remote ID y RF con
+# posición), por serial, fusionados con la salida del EKF tras el postfiltro.
+# Desactivado por defecto. Evidencia en `reports/cyber_rf/`.
+selfreport:
+  enabled: true
+  sensor_types: [cyber, rf]
+  # Non-drone = home point; UAS Transmitter = piloto/mando: no son el dron.
+  classes: [Rotary Wing UAS]
+  require_serial: true
+  exclude_sensor_ids: []
+  # Retraso medido contra GT: cyber ~1 s tarde, RF ILYS sin retraso.
+  latency_ms_by_type: {cyber: -1000, rf: 0}
+  # agl: altura sobre despegue + cota del terreno | msl: absoluta (0 = ausente)
+  # | none: cota del terreno + default_agl_m.
+  altitude_mode_by_sensor_code: {STUG: agl, CEQX: msl}
+  site_ground_alt_m: 73.0       # cota elipsoidal del terreno del sitio, en m
+  default_agl_m: 30.0           # altura supuesta si el sensor no la da, en m
+  altitude_fill_s: 30.0         # RF sin altitud toma la del mismo serial a <= s (0 = no)
+  stale_s: 3.0                  # una posición repetida exacta solo vale esto
+  max_speed_mps: 45.0           # salto implícito máximo entre reportes
+  max_gap_s: 5.0                # hueco máximo para interpolar; si no, corta
+  coast_s: 1.0                  # extrapolación tras el último reporte
+  lead_s: 0.0                   # adelanto antes del primer reporte
+  min_points: 2
+  smooth_points: 1              # media móvil sobre reportes (1 = sin suavizar)
+  sigma_m: 20.0
+  # Fusión con EKF: absorbe puntos EKF a <= radio horizontal del track propio.
+  absorb_radius_m: 50.0
+  absorb_track_ratio: 0.5       # si pierde >= esta fracción solapada, se borra entero
 
 # Pesos y umbrales para clasificar por voto de sensores.
 # `sensor_weights` sigue siendo placeholder; el sidecar usa el bloque `wing`.

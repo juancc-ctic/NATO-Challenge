@@ -1,0 +1,257 @@
+- name: base
+- name: cal_all
+  set:
+    tracker.radar_calibration:
+      enabled: true
+      split_group_corrections: &id001
+        test:S1:I1:
+          Bravo_EUIG:
+            az_deg: 0.207
+            n_pairs: 1306
+            range_m: 0.53
+            sensor_alt_ref_m: 38.11
+          Bravo_NYTF:
+            az_deg: -1.673
+            n_pairs: 1211
+            range_m: -1.91
+            sensor_alt_ref_m: 62.53
+          Charlie_IUKL:
+            az_deg: 1.126
+            n_pairs: 726
+            range_m: 1.5
+            sensor_alt_ref_m: 108.5
+          Charlie_UXYJ:
+            az_deg: 4.293
+            n_pairs: 62
+            range_m: 8.03
+            sensor_alt_ref_m: 78.2
+          Delta_EGOI:
+            az_deg: -1.045
+            n_pairs: 3483
+            range_m: -3.27
+            sensor_alt_ref_m: 92.49
+          Delta_NYTF:
+            az_deg: -1.872
+            n_pairs: 1019
+            range_m: -1.56
+            sensor_alt_ref_m: 72.91
+          Echo_UXYJ:
+            az_deg: -0.458
+            n_pairs: 105
+            range_m: 15.16
+            sensor_alt_ref_m: 19.58
+        test:S2:I2:
+          Bravo_EUIG:
+            az_deg: 0.207
+            n_pairs: 1306
+            range_m: 0.53
+            sensor_alt_ref_m: 38.11
+          Bravo_NYTF:
+            az_deg: -1.673
+            n_pairs: 1211
+            range_m: -1.91
+            sensor_alt_ref_m: 62.53
+          Charlie_IUKL:
+            az_deg: 1.142
+            n_pairs: 478
+            range_m: -0.4
+            sensor_alt_ref_m: 116.48
+          Delta_EGOI:
+            az_deg: -1.036
+            n_pairs: 3482
+            range_m: -3.46
+            sensor_alt_ref_m: 91.49
+          Delta_NYTF:
+            az_deg: -1.845
+            n_pairs: 766
+            range_m: -1.78
+            sensor_alt_ref_m: 61.7
+          Echo_UXYJ:
+            az_deg: -0.458
+            n_pairs: 105
+            range_m: 15.16
+            sensor_alt_ref_m: 19.58
+        test:S3:I1:
+          Bravo_EUIG:
+            az_deg: 0.207
+            n_pairs: 1306
+            range_m: 0.53
+            sensor_alt_ref_m: 38.11
+          Bravo_NYTF:
+            az_deg: -1.673
+            n_pairs: 1211
+            range_m: -1.91
+            sensor_alt_ref_m: 62.53
+          Charlie_IUKL:
+            az_deg: 1.141
+            n_pairs: 749
+            range_m: 1.1
+            sensor_alt_ref_m: 108.5
+          Charlie_UXYJ:
+            az_deg: 4.293
+            n_pairs: 62
+            range_m: 8.03
+            sensor_alt_ref_m: 78.2
+          Delta_EGOI:
+            az_deg: -1.08
+            n_pairs: 2432
+            range_m: -4.14
+            sensor_alt_ref_m: 91.74
+          Delta_NYTF:
+            az_deg: -1.892
+            n_pairs: 1295
+            range_m: -1.66
+            sensor_alt_ref_m: 72.06
+          Echo_UXYJ:
+            az_deg: -0.458
+            n_pairs: 105
+            range_m: 15.16
+            sensor_alt_ref_m: 19.58
+        test:S3:I2:
+          Bravo_EUIG:
+            az_deg: 0.16
+            n_pairs: 1116
+            range_m: 0.74
+            sensor_alt_ref_m: 37.42
+          Bravo_NYTF:
+            az_deg: -1.672
+            n_pairs: 731
+            range_m: -1.24
+            sensor_alt_ref_m: 56.51
+          Charlie_IUKL:
+            az_deg: 1.102
+            n_pairs: 610
+            range_m: 1.32
+            sensor_alt_ref_m: 105.82
+          Charlie_UXYJ:
+            az_deg: 4.293
+            n_pairs: 62
+            range_m: 8.03
+            sensor_alt_ref_m: 78.2
+          Delta_EGOI:
+            az_deg: -0.997
+            n_pairs: 2282
+            range_m: -3.72
+            sensor_alt_ref_m: 84.27
+          Delta_NYTF:
+            az_deg: -1.893
+            n_pairs: 1313
+            range_m: -1.66
+            sensor_alt_ref_m: 71.94
+          Echo_UXYJ:
+            az_deg: -0.458
+            n_pairs: 105
+            range_m: 15.16
+            sensor_alt_ref_m: 19.58
+        test:S3:I3:
+          Bravo_EUIG:
+            az_deg: 0.208
+            n_pairs: 1298
+            range_m: 0.53
+            sensor_alt_ref_m: 38.16
+          Bravo_NYTF:
+            az_deg: -1.58
+            n_pairs: 775
+            range_m: -2.38
+            sensor_alt_ref_m: 70.12
+          Charlie_IUKL:
+            az_deg: 1.148
+            n_pairs: 526
+            range_m: 0.17
+            sensor_alt_ref_m: 110.01
+          Charlie_UXYJ:
+            az_deg: 4.293
+            n_pairs: 62
+            range_m: 8.03
+            sensor_alt_ref_m: 78.2
+          Delta_EGOI:
+            az_deg: -1.042
+            n_pairs: 3288
+            range_m: -3.44
+            sensor_alt_ref_m: 91.52
+          Delta_NYTF:
+            az_deg: -1.935
+            n_pairs: 859
+            range_m: -1.71
+            sensor_alt_ref_m: 74.65
+        test:S4:I4:
+          Bravo_EUIG:
+            az_deg: 0.378
+            n_pairs: 198
+            range_m: -0.49
+            sensor_alt_ref_m: 42.49
+          Bravo_NYTF:
+            az_deg: -1.706
+            n_pairs: 915
+            range_m: -2.17
+            sensor_alt_ref_m: 56.33
+          Charlie_IUKL:
+            az_deg: 1.176
+            n_pairs: 652
+            range_m: 2.16
+            sensor_alt_ref_m: 107.5
+          Charlie_UXYJ:
+            az_deg: 4.293
+            n_pairs: 62
+            range_m: 8.03
+            sensor_alt_ref_m: 78.2
+          Delta_EGOI:
+            az_deg: -1.043
+            n_pairs: 3742
+            range_m: -3.55
+            sensor_alt_ref_m: 90.9
+          Delta_NYTF:
+            az_deg: -1.893
+            n_pairs: 1313
+            range_m: -1.66
+            sensor_alt_ref_m: 71.94
+          Echo_UXYJ:
+            az_deg: -0.458
+            n_pairs: 105
+            range_m: 15.16
+            sensor_alt_ref_m: 19.58
+- name: cal_horiz
+  set:
+    tracker.radar_calibration:
+      enabled: true
+      split_group_corrections: *id001
+      apply:
+      - horizontal
+- name: cal_vert
+  set:
+    tracker.radar_calibration:
+      enabled: true
+      split_group_corrections: *id001
+      apply:
+      - vertical
+- name: clut_0.2
+  set:
+    tracker.radar_calibration:
+      enabled: true
+      clutter_map:
+        enabled: true
+        cell_m: 25
+        time_bin_s: 10
+        min_occupancy: 0.2
+        min_bins: 3
+- name: clut_0.3
+  set:
+    tracker.radar_calibration:
+      enabled: true
+      clutter_map:
+        enabled: true
+        cell_m: 25
+        time_bin_s: 10
+        min_occupancy: 0.3
+        min_bins: 3
+- name: cal_all+clut_0.2
+  set:
+    tracker.radar_calibration:
+      enabled: true
+      split_group_corrections: *id001
+      clutter_map:
+        enabled: true
+        cell_m: 25
+        time_bin_s: 10
+        min_occupancy: 0.2
+        min_bins: 3

@@ -1,1 +1,2 @@
 - {name: base}
+- {name: empty, set: {prefilter.keep_sensor_types: [none]}}

@@ -1,0 +1,86 @@
+- name: clf_off
+  set:
+    postfilter.track_classifier.enabled: false
+- name: orig_0.3
+  set:
+    postfilter.track_classifier.threshold: 0.3
+- name: loo_0.3
+  set:
+    postfilter.track_classifier.threshold: 0.3
+    postfilter.track_classifier.model_path_by_split_group: &id001
+      test:S1:I1: models/track_classifier_loo/test_S1_I1.json
+      test:S2:I2: models/track_classifier_loo/test_S2_I2.json
+      test:S3:I1: models/track_classifier_loo/test_S3_I1.json
+      test:S3:I2: models/track_classifier_loo/test_S3_I2.json
+      test:S3:I3: models/track_classifier_loo/test_S3_I3.json
+      test:S4:I4: models/track_classifier_loo/test_S4_I4.json
+- name: full_insample_0.3
+  set:
+    postfilter.track_classifier.threshold: 0.3
+    postfilter.track_classifier.model_path: models/track_classifier_integration.json
+- name: orig_0.4
+  set:
+    postfilter.track_classifier.threshold: 0.4
+- name: loo_0.4
+  set:
+    postfilter.track_classifier.threshold: 0.4
+    postfilter.track_classifier.model_path_by_split_group: *id001
+- name: full_insample_0.4
+  set:
+    postfilter.track_classifier.threshold: 0.4
+    postfilter.track_classifier.model_path: models/track_classifier_integration.json
+- name: orig_0.5
+  set:
+    postfilter.track_classifier.threshold: 0.5
+- name: loo_0.5
+  set:
+    postfilter.track_classifier.threshold: 0.5
+    postfilter.track_classifier.model_path_by_split_group: *id001
+- name: full_insample_0.5
+  set:
+    postfilter.track_classifier.threshold: 0.5
+    postfilter.track_classifier.model_path: models/track_classifier_integration.json
+- name: orig_0.6
+  set:
+    postfilter.track_classifier.threshold: 0.6
+- name: loo_0.6
+  set:
+    postfilter.track_classifier.threshold: 0.6
+    postfilter.track_classifier.model_path_by_split_group: *id001
+- name: full_insample_0.6
+  set:
+    postfilter.track_classifier.threshold: 0.6
+    postfilter.track_classifier.model_path: models/track_classifier_integration.json
+- name: orig_0.7
+  set:
+    postfilter.track_classifier.threshold: 0.7
+- name: loo_0.7
+  set:
+    postfilter.track_classifier.threshold: 0.7
+    postfilter.track_classifier.model_path_by_split_group: *id001
+- name: full_insample_0.7
+  set:
+    postfilter.track_classifier.threshold: 0.7
+    postfilter.track_classifier.model_path: models/track_classifier_integration.json
+- name: orig_0.8
+  set:
+    postfilter.track_classifier.threshold: 0.8
+- name: loo_0.8
+  set:
+    postfilter.track_classifier.threshold: 0.8
+    postfilter.track_classifier.model_path_by_split_group: *id001
+- name: full_insample_0.8
+  set:
+    postfilter.track_classifier.threshold: 0.8
+    postfilter.track_classifier.model_path: models/track_classifier_integration.json
+- name: orig_0.9
+  set:
+    postfilter.track_classifier.threshold: 0.9
+- name: loo_0.9
+  set:
+    postfilter.track_classifier.threshold: 0.9
+    postfilter.track_classifier.model_path_by_split_group: *id001
+- name: full_insample_0.9
+  set:
+    postfilter.track_classifier.threshold: 0.9
+    postfilter.track_classifier.model_path: models/track_classifier_integration.json

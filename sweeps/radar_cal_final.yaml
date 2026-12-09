@@ -1,0 +1,14 @@
+- {name: base}
+- name: cal_sigma0.75
+  set:
+    tracker.radar_calibration.enabled: true
+    tracker.radar_calibration.corrections_file: reports/radar_calibration/corrections.yaml
+    tracker.radar_calibration.apply: [horizontal, vertical, sigma]
+    tracker.radar_calibration.sigma_scale: 0.75
+- name: cal_sigma0.75+clutter
+  set:
+    tracker.radar_calibration.enabled: true
+    tracker.radar_calibration.corrections_file: reports/radar_calibration/corrections.yaml
+    tracker.radar_calibration.apply: [horizontal, vertical, sigma]
+    tracker.radar_calibration.sigma_scale: 0.75
+    tracker.radar_calibration.clutter_map.enabled: true

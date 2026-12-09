@@ -19,8 +19,10 @@ from src.geometry import measurement_model, measurement_residual, sigma_az_deg
 from src.motion import motion_model
 from src.postfilter import postprocess_tracks
 from src.prefilter import preprocess_detections
+from src.radar_calibration import apply_radar_calibration_post, apply_radar_calibration_pre
 from src.resample import resample_tracks
 from src.schema import TRACK_COLUMNS
+from src.selfreport import build_selfreport_tracks, merge_selfreport
 
 
 @dataclass
@@ -57,7 +59,7 @@ def _tracker_config(cfg: Any) -> Mapping[str, Any]:
     """
     if hasattr(cfg, "data"):
         tracker_cfg = dict(cfg.data.get("tracker", {}) or {})
-        for key in ("prefilter", "postfilter"):
+        for key in ("prefilter", "postfilter", "selfreport"):
             if key in cfg.data:
                 tracker_cfg[key] = cfg.data[key]
         return tracker_cfg
@@ -720,12 +722,17 @@ def run_tracker(detections: pd.DataFrame, cfg: Any) -> pd.DataFrame:
     assignment_method = str(
         _subcfg(tracker_cfg, "association").get("method", "hungarian")
     )
+    # Mapa de clutter estático por sensor (sin GT); antes del filtro de clase.
+    detections = apply_radar_calibration_pre(detections, tracker_cfg)
+    selfreport_enabled = bool(_subcfg(tracker_cfg, "selfreport").get("enabled", False))
     # Prefiltro: limpia y descarta detecciones no plausibles.
     frame = preprocess_detections(detections, tracker_cfg)
     if frame.empty:
         return pd.DataFrame(columns=TRACK_COLUMNS)
     # Latencia: adelanta/retrasa el reloj de sensores conocidos antes de asociar.
     frame = _apply_latency_offsets(frame, tracker_cfg)
+    # Calibración por sensor: azimut, rango y altura.
+    frame = apply_radar_calibration_post(frame, tracker_cfg)
     frame = frame.sort_values(["split_group", "ts_ms", "sensor_id"])
     output: list[pd.DataFrame] = []
     # Cada split_group es una iteración independiente.
@@ -851,6 +858,11 @@ def run_tracker(detections: pd.DataFrame, cfg: Any) -> pd.DataFrame:
         if not output_tentative and not resampled.empty:
             resampled = resampled[resampled["status"] != "tentative"]
         resampled = postprocess_tracks(resampled, tracker_cfg, grid_ms)
+        # Tracks autorreportados por serial (cyber/RF), sin prefiltro.
+        if selfreport_enabled:
+            raw_group = detections[detections["split_group"] == split_group]
+            own = build_selfreport_tracks(raw_group, tracker_cfg, grid_ms)
+            resampled = merge_selfreport(resampled, own, tracker_cfg)
         resampled = _renumber_track_ids(resampled)
         output.append(resampled)
     if not output:
