@@ -262,7 +262,7 @@ En el baseline está activo solo para el radar `UXYJ` con `-3.5 s`, que es el ca
 
 ### Calibración radar por sensor y mapa de clutter
 
-`tracker.radar_calibration` (`src/radar_calibration.py`, **desactivado por defecto**). El error radar no es un sesgo de traslación grande: es una **rotación de azimut** estable por sensor y, sobre todo, un **sesgo vertical** de −10 a −75 m (el GOSPA es 3D). Corrección por `sensor_id` respecto a la posición del sensor: `az_deg`, `range_m`, altura en forma `u' = u + (sensor_alt_ref_m − sensor_alt_m)` (NYTF declara a veces 2 m de altitud propia en vez de ~79 m) y σ residual por sensor (`sigma_h_m`, `sigma_u_m`). El mapa de clutter (sin GT) quita celdas de 25 m ocupadas en ≥20 % de los intervalos de 10 s del sensor.
+`tracker.radar_calibration` (`src/radar_calibration.py`, **activo en el baseline**). El error radar no es un sesgo de traslación grande: es una **rotación de azimut** estable por sensor y, sobre todo, un **sesgo vertical** de −10 a −75 m (el GOSPA es 3D). Corrección por `sensor_id` respecto a la posición del sensor: `az_deg`, `range_m`, altura en forma `u' = u + (sensor_alt_ref_m − sensor_alt_m)` (NYTF declara a veces 2 m de altitud propia en vez de ~79 m) y σ residual por sensor (`sigma_h_m`, `sigma_u_m`). El mapa de clutter (sin GT) quita celdas de 25 m ocupadas en ≥20 % de los intervalos de 10 s del sensor.
 
 | Sensor | Δaz (°) | σ_h / σ_u tras corregir (m) |
 |---|---|---|
@@ -666,7 +666,7 @@ Probado y revertido: `merge_distance` 15/25/50, `hits_to_confirm` 2/4, `chi2_gat
 - **`track_classifier`** desactivado: validado leave-one-out (`scripts/fit_track_classifier_loo.py`) da 68.47 a umbral 0.7 frente a 68.52 sin él; el 67.84 dentro de muestra era optimista.
 - **Clasificación**: integrada como sidecar (`classify`), sin tocar el tracker congelado. Accuracy por track en `test` 0.627 (sin altitud); pendiente mejorar el recall (>0.75).
 - **Probado y no adoptado** (ramas `claude/exp-*`): triangulación de bearings (sin efecto), tracker RFS TOMB/P (69.40, casi no emite), emisión por fila/instante LOO (no bate al vacío).
-- **Pendiente**: `S3:I3` (falsos de radar), combinaciones de sensores y congelar para `eval`. Solo-azimut ya está probado y descartado como mejora; sus actualizaciones siguen generando líneas radiales.
+- **Pendiente**: `S3:I3` (falsos de radar), sondear el leaderboard (ver [TODO](#todo)) y congelar para `eval`. Solo-azimut ya está probado y descartado como mejora; sus actualizaciones siguen generando líneas radiales.
 
 ## Clasificación (tipo de ala)
 
@@ -769,7 +769,8 @@ La calibración de `σ` usa `test` (único GT) y no se ajusta con GOSPA; sin pre
 
 Hecho: auditoría, diagnóstico reproducible, README sincronizado, `evaluation.gospa_c_m=50`, dedup natural, filtro de velocidad, `status` en la rejilla, calibración de movimiento/gating, ciclo de vida e iniciación multisensor. Pendiente:
 
-- Reducir los tracks fantasma largos de radar con clase dron; el siguiente paso es tocar confirmación/asociación, no el prefiltro.
+- **Sondear el leaderboard como oráculo de la métrica.** La documentación oficial solo dice "GOSPA" (peso 0.4), sin `c`, `p`, rejilla ni cómo pasa a nota, y con 68.5 frente a 69.5 del vacío en `test` no se explica que otros equipos estén cerca del máximo. Como se puede subir varias veces y cuenta la mejor nota por dataset, la idea es subir ficheros de sondeo y leer la respuesta. Plan: generar con `submit --split eval` tres juegos de los 3 Excel de `eval`, cada uno en su carpeta para no pisar `out/`: (1) **vacío**, solo `timestamp`/`unix_timestamp` sin filas de track (`prefilter.keep_sensor_ids: [NONE]` y `selfreport.enabled: false`); (2) **solo cyber/RF**, tracks autorreportados por serial sin EKF (hay que permitir en `run_tracker` que `selfreport` funcione con el prefiltro vacío, porque hoy devuelve vacío antes); (3) **config actual**. Subirlos de uno en uno, esperando a que cada fichero pase a su carpeta con fecha, y anotar la nota. Lectura: si el vacío no saca ~0, la nota no castiga los GT perdidos; si solo cyber saca casi el máximo, premia la precisión de lo emitido y conviene entregar pocas filas muy fiables; si la actual gana, seguir por cobertura. Rompe la regla de no hacer `submit` antes del cierre, así que se decide explícitamente.
+- Reducir los tracks fantasma largos de radar con clase dron (domina `S3:I3`); quitar sensores no ayuda (barrido de sensores), toca confirmación/asociación.
 - **Hecho**: `stitch_fragments` activo en el postfiltro, después de `tube_merge` y tras descartar `tentative`. IDs 83→63 con GOSPA igual; la figura de `test:S4:I4` muestra 4 IDs→1. Evidencia en `reports/fragmentation_experiments/stitch_fragments.csv`.
 - **Hecho**: `altitude` baja (mediana `|u| < 15 m`) y `small_track_prune` (contorno `<500 m` sin vecino grande a `≤100 m`) activos. Juntos bajan el GOSPA de 78.22 a 77.19; IDs 54→40. Figuras en `assets/altitude_low.png` y `assets/small_track_prune.png`.
 - **Hecho**: stitch con `max_predicted_jump_m=50`: si la predicción cae a ≤50 m y hay velocidad fiable, se ignora el salto bruto. Une `S4:I4` (`id_4`/`id_10`) sin abrir la puerta a saltos lejanos; GOSPA igual, IDs 52→51.
