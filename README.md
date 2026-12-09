@@ -439,7 +439,7 @@ Está en `src/postfilter.py` y se configura en el grupo top-level `postfilter:` 
 
 El clasificador se entrena en `test` con tracks etiquetados como reales si se acercan al GT al menos un 20 % de su vida, y como falsos si no. La validación es `leave-one-split_group-out`. El modelo final se entrena con todo `test` y se aplica a `eval`.
 
-Umbral 0.3: GOSPA 78.97 → **78.85** (CV), recall igual, falsos 0.622 → **0.603**, IDs 63 → **54**, tracks 420 → **308**. En `test` con el modelo final y sin velocidad reportada el valor era 78.86; con el baseline actual es 77.19. El 78.85 es la estimación histórica por CV. El clasificador no arregla los tracks que faltan: solo limpia falsos e IDs.
+Umbral 0.3: GOSPA 78.97 → **78.85** (CV), recall igual, falsos 0.622 → **0.603**, IDs 63 → **54**, tracks 420 → **308**. En `test` con el modelo final y sin velocidad reportada el valor era 78.86; con el baseline actual era 77.19 (evaluador anterior); en rejilla completa el umbral 0.3 queda en 72.84 y 0.8 en 70.71, ambos dentro de muestra. El 78.85 es la estimación histórica por CV. El clasificador no arregla los tracks que faltan: solo limpia falsos e IDs.
 
 El orden importa: cada paso recibe la salida del anterior. El relleno de huecos no sustituye al remuestreo: el remuestreo predice con `F`, mientras que `fill_gaps` interpola observaciones. El suavizado y el filtro de plausibilidad son opcionales porque pueden sesgar o eliminar tracks reales; se activan solo tras validarlos en test. En el baseline, el orden es `tube_merge` → `stitch_fragments` → `small_track_prune` → `altitude` → `track_classifier`: `tube_merge` deja los tracks limpios para el stitching; `stitch_fragments` mantiene la identidad; `small_track_prune` elimina fragmentos cortos y aislados; `altitude` elimina los tracks que no suben de 15 m o pasan de 500 m; `track_classifier` va al final. Una mejora futura es un suavizado RTS sobre el estado completo, que necesita guardar velocidad y covarianzas de predicción.
 
@@ -483,8 +483,8 @@ GOSPA combina dos términos: **localización** (suma de distancias al cuadrado d
 $$
 \mathrm{GOSPA} = \left[
 \sum_{\text{emparejados}} d_i^p
-+ \frac{c^p}{p}(|X| - |\pi|)
-+ \frac{c^p}{p}(|Y| - |\pi|)
++ \frac{c^p}{2}(|X| - |\pi|)
++ \frac{c^p}{2}(|Y| - |\pi|)
 \right]^{1/p}
 $$
 
@@ -500,7 +500,7 @@ $$
 
 donde $N_{\text{missed}}=|Y|-|\pi|$ es el número de GT no detectados y $N_{\text{false}}=|X|-|\pi|$ el número de tracks falsos. En el baseline actual, la cardinalidad pesa ~93 % del coste cuadrado: dominan los GT no detectados y los tracks falsos, no el error de los pares ya emparejados.
 
-Para calcularlo, en cada iteración y timestamp se interpola el GT y se vuelve a emparejar tracks con GT mediante un Húngaro de evaluación. No es el Húngaro del tracker: aquel asocia detecciones a tracks con coste Mahalanobis/clase/serial; este asocia tracks ya estimados con GT usando distancia euclídea y trunca a $c$ (los pares a más de $c$ no cuentan como emparejados). Se suman las distancias de los pares válidos y $c^p/p$ por cada GT y cada track no emparejados, y se eleva a $1/p$. Después se promedian timestamps e iteraciones. Del mismo emparejamiento salen RMSE, recall (pares/GT) y tracks falsos (tracks no emparejados/tracks); los ID switches se cuentan por dron al cambiar de track. Se usa $p=2$ y $c$ en `evaluation.gospa_c_m`.
+Se evalúa sobre la **rejilla oficial completa**: cada 100 ms desde el primer hasta el último GT de la iteración, igual que la plantilla Excel. Los instantes sin tracks pagan sus GT perdidos y los instantes sin GT pagan sus tracks falsos. En cada instante se interpola el GT y se empareja con un Húngaro de evaluación de coste $\min(d,c)^p$ (distinto del Húngaro del tracker); los pares a $d \ge c$ no cuentan como emparejados. Se suman $d^p$ de los pares y $c^p/2$ ($\alpha=2$) por cada GT y track sin pareja, se eleva a $1/p$ y se promedian instantes e iteraciones. `gospa_empty` es la referencia de entregar el Excel vacío: un cambio que no la bate empeora la nota. Del mismo emparejamiento salen RMSE, recall (pares/GT) y tracks falsos (tracks no emparejados/tracks); los ID switches se cuentan por dron al cambiar de track. Se usa $p=2$ y $c$ en `evaluation.gospa_c_m`.
 
 El challenge solo indica que usa GOSPA, sin fijar $p$, $c$, $\alpha$ ni el emparejamiento. Aquí se sigue la definición estándar de Rahmathullah et al. (2017) con $p=2$ y asignación óptima.
 
@@ -510,21 +510,31 @@ La métrica principal interna es **`GOSPA(c=50 m, p=2)`**. Con `c=50`, cada GT n
 
 `python scripts/diagnose_tracking.py` escribe `reports/tracking_diagnostics.csv` y `.json` con GOSPA `c=50`/`c=100`, descomposición, cobertura, duplicados y vida de tracks. La cobertura GT→detección se calcula sobre detecciones crudas, antes del prefiltro. No toca el tracker ni `config.yaml`.
 
-**Baseline congelado** (tag `baseline-77.19`): prefiltro con `drop_class_norm: [Unknown]`, `min_det_conf: 0.9` y `drop_sensor_types: [cyber]`, velocidad reportada al nacer y postfiltro `tube_merge` + `stitch_fragments` + `small_track_prune` + `altitude` + `track_classifier`.
+**Baseline** (config del tag `baseline-77.19`, que daba 77.19 con el evaluador anterior, que solo contaba instantes con tracks): prefiltro con `drop_class_norm: [Unknown]`, `min_det_conf: 0.9` y `drop_sensor_types: [cyber]`, velocidad reportada al nacer y postfiltro `tube_merge` + `stitch_fragments` + `small_track_prune` + `altitude` + `track_classifier`.
 
-| Grupo | GOSPA c=50 | GOSPA c=100 | Recall c=50 | Falsos c=50 | ID switches |
-|---|---:|---:|---:|---:|---:|
-| S1:I1 | 69.1 | 130.5 | 0.201 | 0.272 | 4 |
-| S2:I2 | 78.0 | 143.6 | 0.181 | 0.471 | 9 |
-| S3:I1 | 80.9 | 149.6 | 0.098 | 0.715 | 11 |
-| S3:I2 | 79.5 | 145.5 | 0.122 | 0.674 | 8 |
-| S3:I3 | 69.2 | 132.1 | 0.133 | 0.747 | 7 |
-| S4:I4 | 86.4 | 162.9 | 0.160 | 0.324 | 1 |
-| **Media** | **77.2** | **144.0** | **0.149** | **0.534** | — |
+| Grupo | GOSPA c=50 | Excel vacío c=50 | GOSPA c=100 | Recall c=50 | Falsos/ts c=50 | ID switches |
+|---|---:|---:|---:|---:|---:|---:|
+| S1:I1 | 65.6 | 67.5 | 125.7 | 0.160 | 0.23 | 4 |
+| S2:I2 | 72.9 | 70.1 | 136.9 | 0.145 | 0.52 | 9 |
+| S3:I1 | 78.9 | 73.8 | 150.3 | 0.057 | 0.65 | 11 |
+| S3:I2 | 77.8 | 71.1 | 143.8 | 0.109 | 0.92 | 8 |
+| S3:I3 | 66.6 | 58.9 | 128.7 | 0.096 | 0.84 | 7 |
+| S4:I4 | 75.3 | 75.3 | 146.3 | 0.088 | 0.20 | 1 |
+| **Media** | **72.8** | **69.5** | **138.6** | **0.109** | **0.56** | 40 |
+
+**El tracker actual es peor que entregar el Excel vacío** (72.8 frente a 69.5); solo `S1:I1` lo bate.
 
 La descomposición completa (RMSE, GT/ts, tracks/ts, missed/ts, false/ts) está en `reports/tracking_diagnostics.csv`; no se repite aquí.
 
 La métrica `c=50` es la principal. El baseline a `c=100` queda solo como referencia histórica.
+
+### Barridos de configuración
+
+`scripts/sweep_tracking.py` ejecuta en paralelo el tracker completo por variante e iteración de `test` con overrides de `config.yaml` (rejillas en `sweeps/`, resultados en `reports/sweeps/`).
+
+- **Una variable cada vez** (51 variantes): todo lo conservador mejora y todo lo permisivo empeora; ninguna bate al vacío. Mejores: `max_coast_s=0.5` 70.10, `altitude.max_median_alt_m=200` 70.45, `track_classifier.threshold=0.8` 70.71 (dentro de muestra). Peores: `max_coast_s=10` 75.20, sin filtro `Unknown` 74.69, sin postfiltro 74.29.
+- **Espectro conservador ↔ permisivo** (21 variantes): de 94.73 (ultra permisivo) a 69.39 (`C2`: umbral 0.6, coast 1 s, 5 hits, altitud ≤200 m, contorno ≥1000 m), que ya es casi no emitir (recall 0.016). Más conservador converge a 69.46.
+- **Techo de emisión**: con un oráculo que emitiera solo las filas actuales a <c de un GT se llegaría a 67.96. Ser conservador no basta: la mejora grande exige más cobertura (fuentes nuevas), no ajustar el tracker.
 
 **Hallazgos que explican el GOSPA**:
 
@@ -538,6 +548,8 @@ La métrica `c=50` es la principal. El baseline a `c=100` queda solo como refere
 - Altitud: GT `u` 3–123 m; tracks con medias 139–593 m y máximos >11 000 m.
 
 ### Probado
+
+GOSPA de esta tabla con el evaluador anterior (solo instantes con tracks): comparables entre sí, no con la rejilla completa. El estado actual en rejilla completa está en [Barridos de configuración](#barridos-de-configuración).
 
 | Cambio | GOSPA c=50 | Recall | Falsos | Decisión |
 |---|---:|---:|---:|---|
@@ -616,9 +628,9 @@ Probado y revertido: `merge_distance` 15/25/50, `hits_to_confirm` 2/4, `chi2_gat
 ### Estado actual
 
 - **Hecho**: diagnóstico reproducible, dedup natural, filtro de velocidad >90 m/s, `status` en rejilla, calibración de movimiento/gating, no emitir `tentative`, `max_coast_s=3` e iniciación multisensor temporal. Prefiltro configurable por clase, sensor, confianza y altitud.
-- **Baseline**: **77.19** a `c=50` con `drop_class_norm: [Unknown]`, `min_det_conf: 0.9`, `drop_sensor_types: [cyber]`, latencia UXYJ, velocidad reportada al nacer y postfiltro `tube_merge` + `stitch_fragments` + `small_track_prune` + `altitude` + `track_classifier`; sin prefiltro era 87.76 y con sigmas ajustados a GOSPA 83.78.
+- **Baseline**: **72.84** a `c=50` sobre la rejilla completa (Excel vacío 69.46; 77.19 con el evaluador anterior) con `drop_class_norm: [Unknown]`, `min_det_conf: 0.9`, `drop_sensor_types: [cyber]`, latencia UXYJ, velocidad reportada al nacer y postfiltro `tube_merge` + `stitch_fragments` + `small_track_prune` + `altitude` + `track_classifier`; sin prefiltro era 87.76 y con sigmas ajustados a GOSPA 83.78.
 - **Clasificación**: integrada como sidecar (`classify`), sin tocar el tracker congelado. Accuracy por track en `test` 0.627 (sin altitud); pendiente mejorar el recall (>0.75).
-- **Pendiente**: reducir tracks fantasma de radar con clase dron y congelar para `eval`. Solo-azimut ya está probado y descartado como mejora; sus actualizaciones siguen generando líneas radiales.
+- **Pendiente**: subir la cobertura con fuentes nuevas (cyber/RF, calibración de radar, triangulación de bearings, tracker RFS, emisión por instante; en ramas aparte) y elegir el punto conservador de entrega; después congelar para `eval`. Solo-azimut ya está probado y descartado como mejora; sus actualizaciones siguen generando líneas radiales.
 
 ## Clasificación (tipo de ala)
 
@@ -671,9 +683,9 @@ No hay umbrales mínimos para las métricas que debamos superar, pero los siguie
 
 | Área | Métrica oficial | Peso | Rango típico | Objetivo interno | Baseline actual |
 |---|---|---:|---|---|---|
-| Tracking | GOSPA ($c=50$ m, $p=2$) | 0.4 | 20–100 m | < 50 m | 69.1–86.4 m (media 77.2) |
-| Identificación | Recall | 0.2 | 0.50–0.90 | > 0.70 | pendiente |
-| Clasificación (ala) | Recall | 0.1 | 0.60–0.90 | > 0.75 | 0.627 (test, por track) |
+| Tracking | GOSPA ($c=50$ m, $p=2$) | 0.4 | 20–100 m | < 50 m | 65.6–78.9 m (media 72.8; vacío 69.5) |
+| Clasificación (ala) | Recall | 0.2 | 0.60–0.90 | > 0.75 | 0.627 (test, por track) |
+| Identificación | Recall | 0.1 | 0.50–0.90 | > 0.70 | pendiente |
 | Fusión | Acierto de metadatos | 0.3 | 0.50–0.80 | > 0.70 | pendiente |
 
 Los valores “típicos” son orientativos y dependen del dataset y del umbral de GOSPA. Los criterios internos se fijan con los folds de `test` y se congelan antes de `eval`.

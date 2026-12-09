@@ -1,0 +1,55 @@
+- {name: base}
+# --- emisión / clasificador de tracks (umbral GOSPA ~0.67) ---
+- {name: clf_off, set: {postfilter.track_classifier.enabled: false}}
+- {name: clf_0.4, set: {postfilter.track_classifier.threshold: 0.4}}
+- {name: clf_0.5, set: {postfilter.track_classifier.threshold: 0.5}}
+- {name: clf_0.6, set: {postfilter.track_classifier.threshold: 0.6}}
+- {name: clf_0.7, set: {postfilter.track_classifier.threshold: 0.7}}
+- {name: clf_0.8, set: {postfilter.track_classifier.threshold: 0.8}}
+# --- ciclo de vida ---
+- {name: coast_0.5, set: {tracker.lifecycle.max_coast_s: 0.5}}
+- {name: coast_1, set: {tracker.lifecycle.max_coast_s: 1.0}}
+- {name: coast_2, set: {tracker.lifecycle.max_coast_s: 2.0}}
+- {name: coast_5, set: {tracker.lifecycle.max_coast_s: 5.0}}
+- {name: coast_10, set: {tracker.lifecycle.max_coast_s: 10.0}}
+- {name: hits_2, set: {tracker.lifecycle.hits_to_confirm: 2}}
+- {name: hits_5, set: {tracker.lifecycle.hits_to_confirm: 5}}
+- {name: hits_8, set: {tracker.lifecycle.hits_to_confirm: 8}}
+- {name: hitsU_3, set: {tracker.lifecycle.hits_to_confirm_unknown: 3}}
+- {name: hitsU_10, set: {tracker.lifecycle.hits_to_confirm_unknown: 10}}
+- {name: tentative_on, set: {tracker.output_tentative: true}}
+- {name: init_1sensor, set: {tracker.lifecycle.initiation_min_sensors: 1}}
+- {name: init_3sensor, set: {tracker.lifecycle.initiation_min_sensors: 3}}
+- {name: init_win1, set: {tracker.lifecycle.initiation_window_s: 1.0, tracker.lifecycle.initiation_distance_m: 60.0}}
+- {name: init_drone_only, set: {tracker.lifecycle.initiate_from_drone_only: true}}
+- {name: merge_50, set: {tracker.lifecycle.merge_distance_m: 50.0}}
+- {name: merge_200, set: {tracker.lifecycle.merge_distance_m: 200.0}}
+# --- gating / movimiento ---
+- {name: chi2_16, set: {tracker.gating.chi2_gate: 16.3}}
+- {name: chi2_30, set: {tracker.gating.chi2_gate: 30.0}}
+- {name: chi2_300, set: {tracker.gating.chi2_gate: 300.0}}
+- {name: gate_150, set: {tracker.gating.gate_distance_m: 150.0}}
+- {name: gate_600, set: {tracker.gating.gate_distance_m: 600.0}}
+- {name: q_1, set: {tracker.motion.process_noise_mps2: 1.0}}
+- {name: q_8, set: {tracker.motion.process_noise_mps2: 8.0}}
+- {name: latency_off, set: {tracker.latency.enabled: false}}
+- {name: no_alt, set: {tracker.use_altitude: false}}
+# --- prefiltro ---
+- {name: keep_cyber, set: {prefilter.drop_sensor_types: []}}
+- {name: keep_unknown, set: {prefilter.drop_class_norm: []}}
+- {name: detconf_none, set: {prefilter.min_det_conf: null}}
+- {name: detconf_0.95, set: {prefilter.min_det_conf: 0.95}}
+- {name: radar_only, set: {prefilter.keep_sensor_types: [radar]}}
+- {name: pos_only, set: {prefilter.keep_sensor_types: [radar, cyber, other, rf]}}
+# --- postfiltro ---
+- {name: post_none, set: {postfilter.methods: []}}
+- {name: post_no_prune, set: {postfilter.methods: [tube_merge, stitch_fragments, altitude, track_classifier]}}
+- {name: post_no_stitch, set: {postfilter.methods: [tube_merge, small_track_prune, altitude, track_classifier]}}
+- {name: prune_250, set: {postfilter.small_track_prune.min_contour_m: 250.0}}
+- {name: prune_1000, set: {postfilter.small_track_prune.min_contour_m: 1000.0}}
+- {name: prune_2000, set: {postfilter.small_track_prune.min_contour_m: 2000.0}}
+- {name: alt_min_30, set: {postfilter.altitude.min_median_alt_m: 30.0}}
+- {name: alt_max_200, set: {postfilter.altitude.max_median_alt_m: 200.0}}
+- {name: tube_50, set: {postfilter.tube_merge.radius_m: 50.0}}
+- {name: tube_100, set: {postfilter.tube_merge.radius_m: 100.0}}
+- {name: smooth, set: {postfilter.methods: [tube_merge, stitch_fragments, small_track_prune, altitude, track_classifier, moving_average]}}

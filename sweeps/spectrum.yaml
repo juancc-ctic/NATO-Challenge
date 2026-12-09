@@ -1,0 +1,24 @@
+# Espectro de conservadurismo: de muy permisivo (P4) a muy conservador (C5).
+# Referencia: Excel vacío = 69.46 (el extremo conservador absoluto).
+- {name: P4_ultra_permisivo, set: {tracker.output_tentative: true, tracker.lifecycle.max_coast_s: 10.0, tracker.lifecycle.hits_to_confirm: 2, prefilter.min_det_conf: null, prefilter.drop_sensor_types: [], prefilter.drop_class_norm: [], postfilter.methods: []}}
+- {name: P3_muy_permisivo, set: {tracker.lifecycle.max_coast_s: 5.0, tracker.lifecycle.hits_to_confirm: 2, prefilter.min_det_conf: null, postfilter.methods: [tube_merge, stitch_fragments]}}
+- {name: P2_permisivo, set: {tracker.lifecycle.max_coast_s: 5.0, postfilter.track_classifier.enabled: false}}
+- {name: P1_algo_permisivo, set: {postfilter.track_classifier.enabled: false, postfilter.small_track_prune.min_contour_m: 250.0}}
+- {name: B_base}
+- {name: C1_algo_conservador, set: {postfilter.track_classifier.threshold: 0.5, tracker.lifecycle.max_coast_s: 2.0, postfilter.altitude.max_median_alt_m: 300.0}}
+- {name: C2_conservador, set: {postfilter.track_classifier.threshold: 0.6, tracker.lifecycle.max_coast_s: 1.0, tracker.lifecycle.hits_to_confirm: 5, postfilter.altitude.max_median_alt_m: 200.0, postfilter.small_track_prune.min_contour_m: 1000.0}}
+- {name: C3_muy_conservador, set: {postfilter.track_classifier.threshold: 0.7, tracker.lifecycle.max_coast_s: 0.5, tracker.lifecycle.hits_to_confirm: 8, postfilter.altitude.max_median_alt_m: 200.0, postfilter.small_track_prune.min_contour_m: 2000.0}}
+- {name: C4_ultra_conservador, set: {postfilter.track_classifier.threshold: 0.8, tracker.lifecycle.max_coast_s: 0.5, tracker.lifecycle.hits_to_confirm: 10, postfilter.altitude.max_median_alt_m: 150.0, postfilter.small_track_prune.min_contour_m: 3000.0, prefilter.min_det_conf: 0.95}}
+- {name: C5_extremo, set: {postfilter.track_classifier.threshold: 0.9, tracker.lifecycle.max_coast_s: 0.3, tracker.lifecycle.hits_to_confirm: 12, postfilter.altitude.max_median_alt_m: 150.0, postfilter.small_track_prune.min_contour_m: 3000.0, prefilter.min_det_conf: 0.95}}
+# Combinaciones de los mejores ajustes sueltos.
+- {name: X_coast0.5_alt200, set: {tracker.lifecycle.max_coast_s: 0.5, postfilter.altitude.max_median_alt_m: 200.0}}
+- {name: X_coast0.5_clf0.8, set: {tracker.lifecycle.max_coast_s: 0.5, postfilter.track_classifier.threshold: 0.8}}
+- {name: X_coast0.5_alt200_clf0.8, set: {tracker.lifecycle.max_coast_s: 0.5, postfilter.altitude.max_median_alt_m: 200.0, postfilter.track_classifier.threshold: 0.8}}
+- {name: X_coast1_alt200_clf0.7, set: {tracker.lifecycle.max_coast_s: 1.0, postfilter.altitude.max_median_alt_m: 200.0, postfilter.track_classifier.threshold: 0.7}}
+- {name: X_coast0.3, set: {tracker.lifecycle.max_coast_s: 0.3}}
+- {name: X_coast0.2, set: {tracker.lifecycle.max_coast_s: 0.2}}
+- {name: X_coast0.5_hits8, set: {tracker.lifecycle.max_coast_s: 0.5, tracker.lifecycle.hits_to_confirm: 8}}
+- {name: X_alt150, set: {postfilter.altitude.max_median_alt_m: 150.0}}
+- {name: X_alt120, set: {postfilter.altitude.max_median_alt_m: 120.0}}
+- {name: X_alt200_clf0.8, set: {postfilter.altitude.max_median_alt_m: 200.0, postfilter.track_classifier.threshold: 0.8}}
+- {name: X_alt200_clf0.8_noalt, set: {postfilter.altitude.max_median_alt_m: 200.0, postfilter.track_classifier.threshold: 0.8, tracker.use_altitude: false}}
