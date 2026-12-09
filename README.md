@@ -411,7 +411,7 @@ Las variantes de score, confirmación y bearings que se probaron y descartaron e
 
 ### Postfiltro
 
-Está en `src/postfilter.py` y se configura en el grupo top-level `postfilter:` de `config.yaml`. Se aplica después del remuestreo y después de descartar los `tentative`, sobre la rejilla de salida. `postfilter.methods` es una lista ordenada y sus pasos no son excluyentes: se pueden combinar, por ejemplo `[fill_gaps, moving_average, plausibility, tube_merge, stitch_fragments, small_track_prune, altitude, track_classifier]`. En el baseline está activo `[tube_merge, stitch_fragments, small_track_prune, altitude, track_classifier]`. Pasos disponibles:
+Está en `src/postfilter.py` y se configura en el grupo top-level `postfilter:` de `config.yaml`. Se aplica después del remuestreo y después de descartar los `tentative`, sobre la rejilla de salida. `postfilter.methods` es una lista ordenada y sus pasos no son excluyentes: se pueden combinar, por ejemplo `[fill_gaps, moving_average, plausibility, tube_merge, stitch_fragments, small_track_prune, altitude, track_classifier]`. En el baseline están en `methods` `[tube_merge, stitch_fragments, small_track_prune, altitude, track_classifier]`, con `track_classifier` desactivado (`enabled: false`). Pasos disponibles:
 
 - `fill_gaps`: reindexa cada track en la rejilla y interpola linealmente huecos de hasta `max_gap_ms`; la covarianza se arrastra.
 - `moving_average`: suaviza `n,e,u` con media móvil centrada de ventana `smooth_window`:
@@ -441,13 +441,13 @@ Está en `src/postfilter.py` y se configura en el grupo top-level `postfilter:` 
 
 ![small_track_prune: tracks cortos aislados se eliminan; con vecino grande se conservan](assets/small_track_prune.png)
 
-`small_track_prune` mide la longitud total del contorno 3D de cada track. Si es menor que `min_contour_m=500`, solo se conserva cuando hay un track grande (`contorno ≥ 1000 m`) del mismo `split_group` con algún punto a ≤ `neighbor_radius_m=100`. En el baseline va después de `stitch_fragments` para no romper la unión de fragmentos: el GOSPA baja de 77.62 a **77.19**, los falsos bajan y los IDs caen de 51 a 40. El grupo `S2:I2` sube 0.26 m y el resto baja; la media mejora 0.43 m.
+`small_track_prune` mide la longitud total del contorno 3D de cada track. Si es menor que `min_contour_m=500`, solo se conserva cuando hay un track grande (`contorno ≥ 1000 m`) del mismo `split_group` con algún punto a ≤ `neighbor_radius_m=100`. En el baseline va después de `stitch_fragments` para no romper la unión de fragmentos: con el evaluador anterior el GOSPA bajaba de 77.62 a **77.19**, los falsos bajan y los IDs caen de 51 a 40. El grupo `S2:I2` sube 0.26 m y el resto baja; la media mejora 0.43 m.
 
 #### shape_merge
 
 ![shape_merge: Procrustes + DTW + GFT para decidir si dos tracks solapados son el mismo objeto](assets/shape_merge.png)
 
-`shape_merge` es un paso **opcional** que complementa a `tube_merge` para duplicados desplazados. Para cada par con solape temporal, remuestrea el tramo común, lo alinea con Procrustes (traslación, rotación y escala), mide el coste DTW con banda y compara la firma GFT del grafo kNN. Solo fusiona si las tres distancias quedan por debajo de `procrustes_max_rms_m`, `dtw_max_cost_m` y `gft_max_distance`. No está activo en `methods`: en `test` el GOSPA queda igual (77.19) y solo fusiona un duplicado en `eval`, así que se deja disponible para probarlo por iteración.
+`shape_merge` es un paso **opcional** que complementa a `tube_merge` para duplicados desplazados. Para cada par con solape temporal, remuestrea el tramo común, lo alinea con Procrustes (traslación, rotación y escala), mide el coste DTW con banda y compara la firma GFT del grafo kNN. Solo fusiona si las tres distancias quedan por debajo de `procrustes_max_rms_m`, `dtw_max_cost_m` y `gft_max_distance`. No está activo en `methods`: en `test` el GOSPA no cambia y solo fusiona un duplicado en `eval`, así que se deja disponible para probarlo por iteración.
 
 #### stitch_fragments
 
@@ -465,7 +465,7 @@ El clasificador se entrena en `test` con tracks etiquetados como reales si se ac
 
 Umbral 0.3: GOSPA 78.97 → **78.85** (CV), recall igual, falsos 0.622 → **0.603**, IDs 63 → **54**, tracks 420 → **308**. En `test` con el modelo final y sin velocidad reportada el valor era 78.86; con el baseline actual era 77.19 (evaluador anterior); en rejilla completa el umbral 0.3 queda en 72.84 y 0.8 en 70.71, ambos dentro de muestra. El 78.85 es la estimación histórica por CV. El clasificador no arregla los tracks que faltan: solo limpia falsos e IDs.
 
-El orden importa: cada paso recibe la salida del anterior. El relleno de huecos no sustituye al remuestreo: el remuestreo predice con `F`, mientras que `fill_gaps` interpola observaciones. El suavizado y el filtro de plausibilidad son opcionales porque pueden sesgar o eliminar tracks reales; se activan solo tras validarlos en test. En el baseline, el orden es `tube_merge` → `stitch_fragments` → `small_track_prune` → `altitude` → `track_classifier`: `tube_merge` deja los tracks limpios para el stitching; `stitch_fragments` mantiene la identidad; `small_track_prune` elimina fragmentos cortos y aislados; `altitude` elimina los tracks que no suben de 15 m o pasan de 500 m; `track_classifier` va al final. Una mejora futura es un suavizado RTS sobre el estado completo, que necesita guardar velocidad y covarianzas de predicción.
+El orden importa: cada paso recibe la salida del anterior. El relleno de huecos no sustituye al remuestreo: el remuestreo predice con `F`, mientras que `fill_gaps` interpola observaciones. El suavizado y el filtro de plausibilidad son opcionales porque pueden sesgar o eliminar tracks reales; se activan solo tras validarlos en test. En el baseline, el orden es `tube_merge` → `stitch_fragments` → `small_track_prune` → `altitude` → `track_classifier`: `tube_merge` deja los tracks limpios para el stitching; `stitch_fragments` mantiene la identidad; `small_track_prune` elimina fragmentos cortos y aislados; `altitude` elimina los tracks que no suben de 15 m o pasan de 500 m; `track_classifier` va al final (hoy desactivado). Una mejora futura es un suavizado RTS sobre el estado completo, que necesita guardar velocidad y covarianzas de predicción.
 
 ### Tracks autorreportados (cyber/RF)
 
@@ -543,19 +543,19 @@ La métrica principal interna es **`GOSPA(c=50 m, p=2)`**. Con `c=50`, cada GT n
 
 `python scripts/diagnose_tracking.py` escribe `reports/tracking_diagnostics.csv` y `.json` con GOSPA `c=50`/`c=100`, descomposición, cobertura, duplicados y vida de tracks. La cobertura GT→detección se calcula sobre detecciones crudas, antes del prefiltro. No toca el tracker ni `config.yaml`.
 
-**Baseline** (config del tag `baseline-77.19`, que daba 77.19 con el evaluador anterior, que solo contaba instantes con tracks): prefiltro con `drop_class_norm: [Unknown]`, `min_det_conf: 0.9` y `drop_sensor_types: [cyber]`, velocidad reportada al nacer y postfiltro `tube_merge` + `stitch_fragments` + `small_track_prune` + `altitude` + `track_classifier`.
+**Baseline actual** (ver [Estado actual](#estado-actual)), `test`, rejilla completa:
 
 | Grupo | GOSPA c=50 | Excel vacío c=50 | GOSPA c=100 | Recall c=50 | Falsos/ts c=50 | ID switches |
 |---|---:|---:|---:|---:|---:|---:|
-| S1:I1 | 65.6 | 67.5 | 125.7 | 0.160 | 0.23 | 4 |
-| S2:I2 | 72.9 | 70.1 | 136.9 | 0.145 | 0.52 | 9 |
-| S3:I1 | 78.9 | 73.8 | 150.3 | 0.057 | 0.65 | 11 |
-| S3:I2 | 77.8 | 71.1 | 143.8 | 0.109 | 0.92 | 8 |
-| S3:I3 | 66.6 | 58.9 | 128.7 | 0.096 | 0.84 | 7 |
-| S4:I4 | 75.3 | 75.3 | 146.3 | 0.088 | 0.20 | 1 |
-| **Media** | **72.8** | **69.5** | **138.6** | **0.109** | **0.56** | 40 |
+| S1:I1 | 63.9 | 67.5 | 123.0 | 0.224 | 0.21 | 12 |
+| S2:I2 | 65.3 | 70.1 | 126.9 | 0.216 | 0.21 | 31 |
+| S3:I1 | 74.2 | 73.8 | 146.4 | 0.081 | 0.34 | 28 |
+| S3:I2 | 70.1 | 71.1 | 132.8 | 0.178 | 0.34 | 26 |
+| S3:I3 | 64.1 | 58.9 | 125.1 | 0.098 | 0.60 | 8 |
+| S4:I4 | 73.5 | 75.3 | 144.3 | 0.103 | 0.09 | 7 |
+| **Media** | **68.5** | **69.5** | **133.1** | **0.150** | **0.30** | 112 |
 
-**El tracker actual es peor que entregar el Excel vacío** (72.8 frente a 69.5); solo `S1:I1` lo bate.
+Bate al vacío en 4/6 iteraciones. La config anterior (sin calibración radar ni cyber/RF, `max_coast_s=3`, `track_classifier` 0.3) daba 72.84, peor que el vacío.
 
 La descomposición completa (RMSE, GT/ts, tracks/ts, missed/ts, false/ts) está en `reports/tracking_diagnostics.csv`; no se repite aquí.
 
@@ -565,8 +565,8 @@ La métrica `c=50` es la principal. El baseline a `c=100` queda solo como refere
 
 `scripts/sweep_tracking.py` ejecuta en paralelo el tracker completo por variante e iteración de `test` con overrides de `config.yaml` (rejillas en `sweeps/`, resultados en `reports/sweeps/`).
 
-- **Una variable cada vez** (51 variantes): todo lo conservador mejora y todo lo permisivo empeora; ninguna bate al vacío. Mejores: `max_coast_s=0.5` 70.10, `altitude.max_median_alt_m=200` 70.45, `track_classifier.threshold=0.8` 70.71 (dentro de muestra). Peores: `max_coast_s=10` 75.20, sin filtro `Unknown` 74.69, sin postfiltro 74.29.
-- **Espectro conservador ↔ permisivo** (21 variantes): de 94.73 (ultra permisivo) a 69.39 (`C2`: umbral 0.6, coast 1 s, 5 hits, altitud ≤200 m, contorno ≥1000 m), que ya es casi no emitir (recall 0.016). Más conservador converge a 69.46.
+- **Una variable cada vez** (51 variantes, config anterior): todo lo conservador mejora y todo lo permisivo empeora; ninguna bate al vacío. Mejores: `max_coast_s=0.5` 70.10, `altitude.max_median_alt_m=200` 70.45, `track_classifier.threshold=0.8` 70.71 (dentro de muestra). Peores: `max_coast_s=10` 75.20, sin filtro `Unknown` 74.69, sin postfiltro 74.29.
+- **Espectro conservador ↔ permisivo** (21 variantes, config anterior): de 94.73 (ultra permisivo) a 69.39 (`C2`: umbral 0.6, coast 1 s, 5 hits, altitud ≤200 m, contorno ≥1000 m), que ya es casi no emitir (recall 0.016). Más conservador converge a 69.46.
 - **Techo de emisión**: con un oráculo que emitiera solo las filas actuales a <c de un GT se llegaría a 67.96. Ser conservador no basta: la mejora grande exige más cobertura (fuentes nuevas), no ajustar el tracker.
 
 **Hallazgos que explican el GOSPA**:
@@ -629,11 +629,11 @@ Probado y revertido: `merge_distance` 15/25/50, `hits_to_confirm` 2/4, `chi2_gat
 - El baseline no modela sesgo de sensor ni correlación entre sensores; la calibración radar por sensor existe pero está desactivada por defecto.
 - **Iniciación**: 2 sensores dentro de 0.25 s y 30 m; los `Unknown` necesitan 5 hits para confirmar. Corregido.
 - **Merge**: `merge_distance_m=100` puede fusionar drones reales. En S3:I1 el 52 % de los timestamps tiene dos GT a menos de 100 m; aun así, 100 da mejor GOSPA que 15/25/50.
-- **Evaluación**: no se emiten `tentative`; `coast` se emite hasta `max_coast_s=3`. `_positions` usa `nan_to_num(u=0)`.
+- **Evaluación**: no se emiten `tentative`; `coast` se emite hasta `max_coast_s=2`. `_positions` usa `nan_to_num(u=0)`.
 - **Solo-azimut**: en el baseline no inicia tracks. La triangulación simultánea casi nunca es posible (0–5 % de timestamps con ≥2 sensores a ≤5°); la vía probada es tracking temporal con prior de rango, y empeora GOSPA. Sus actualizaciones sí deforman tracks existentes y generan líneas radiales.
 - **Altitud radar**: `u` es la componente más ruidosa; filtrar `|u|>200 m` empeora el GOSPA (87.87) porque también quita detecciones verdaderas. El problema no es solo el filtro, sino el modelo de medida.
 - **Tracks fantasma**: en el baseline anterior quedaban 259 tracks falsos, con 142 `Fixed Wing` y 117 `Rotary Wing`; los más largos superaban 250 s. Son radar con clase dron, no `Unknown`.
-- **Fragmentación de tracks**: `max_coast_s=3` elimina un track tras 3 s sin detección. Si el dron reaparece, se inicia otro track con ID nuevo. En `test:S3:I3` el mismo Heidrun pasa por `id_1` → `id_4` con 44.6 s de hueco; en el baseline también se fragmenta en varios IDs. `merge_distance_m` solo une duplicados simultáneos, no fragmentos secuenciales.
+- **Fragmentación de tracks**: `max_coast_s` (2 s) elimina un track tras ese tiempo sin detección. Si el dron reaparece, se inicia otro track con ID nuevo. En `test:S3:I3` el mismo Heidrun pasa por `id_1` → `id_4` con 44.6 s de hueco; en el baseline también se fragmenta en varios IDs. `merge_distance_m` solo une duplicados simultáneos, no fragmentos secuenciales.
 - **Auditoría GT→track** (tolerancia 0.5 s, 50 m): 15.8 % de muestras GT tienen track, 4.4 % tienen detección pero no track y 79.8 % no tienen detección. Por drones únicos: 30/38 con track, 1 con detección sin track y 7 sin detección. El cuello de botella es cobertura, no iniciación.
 - **S4:I4** es el grupo más difícil: 24 % de cobertura de posición a ≤50 m y 2 % de bearing a ≤5°. Sin otra fuente de datos, no es realista bajarlo a 50 m.
 
@@ -660,7 +660,7 @@ Probado y revertido: `merge_distance` 15/25/50, `hits_to_confirm` 2/4, `chi2_gat
 
 ### Estado actual
 
-- **Hecho**: diagnóstico reproducible, dedup natural, filtro de velocidad >90 m/s, `status` en rejilla, calibración de movimiento/gating, no emitir `tentative`, `max_coast_s=3` e iniciación multisensor temporal. Prefiltro configurable por clase, sensor, confianza y altitud.
+- **Hecho**: diagnóstico reproducible, dedup natural, filtro de velocidad >90 m/s, `status` en rejilla, calibración de movimiento/gating, no emitir `tentative`, `max_coast_s` e iniciación multisensor temporal. Prefiltro configurable por clase, sensor, confianza y altitud.
 - **Baseline actual**: **68.52** a `c=50` sobre la rejilla completa de `test` (Excel vacío 69.46; config anterior 72.84): calibración radar por sensor (LOIO) + mapa de clutter, tracks cyber/RF por serial, `max_coast_s=2`, prefiltro `drop_class_norm: [Unknown]` + `min_det_conf: 0.9` + `drop_sensor_types: [cyber]` (cyber entra solo por los tracks propios) y postfiltro `tube_merge` + `stitch_fragments` + `small_track_prune` + `altitude`. Recall 0.150, falsos/ts 0.30; bate al vacío en 4/6 iteraciones (no `S3:I3` ni `S3:I1`).
 - **`track_classifier`** desactivado: validado leave-one-out (`scripts/fit_track_classifier_loo.py`) da 68.47 a umbral 0.7 frente a 68.52 sin él; el 67.84 dentro de muestra era optimista.
 - **Clasificación**: integrada como sidecar (`classify`), sin tocar el tracker congelado. Accuracy por track en `test` 0.627 (sin altitud); pendiente mejorar el recall (>0.75).
@@ -718,7 +718,7 @@ No hay umbrales mínimos para las métricas que debamos superar, pero los siguie
 
 | Área | Métrica oficial | Peso | Rango típico | Objetivo interno | Baseline actual |
 |---|---|---:|---|---|---|
-| Tracking | GOSPA ($c=50$ m, $p=2$) | 0.4 | 20–100 m | < 50 m | 65.6–78.9 m (media 72.8; vacío 69.5) |
+| Tracking | GOSPA ($c=50$ m, $p=2$) | 0.4 | 20–100 m | < 50 m | 63.9–74.2 m (media 68.5; vacío 69.5) |
 | Clasificación (ala) | Recall | 0.2 | 0.60–0.90 | > 0.75 | 0.627 (test, por track) |
 | Identificación | Recall | 0.1 | 0.50–0.90 | > 0.70 | pendiente |
 | Fusión | Acierto de metadatos | 0.3 | 0.50–0.80 | > 0.70 | pendiente |
@@ -757,12 +757,12 @@ Criterio: un default se acepta si sale de una medida del dataset, de una cota f�
 - **`σ` de sensor**: reportado por detección; si falta, calibrado con detecciones de `test` emparejadas al GT. No se ajusta con GOSPA.
 - **Movimiento, gating y ciclo de vida**: ajustados en `test`.
 - **Pesos de asociación y `max_tentative_misses`**: pendientes de ajustar.
-- **Postfiltro**: activo en el baseline (`tube_merge` + `stitch_fragments` + `small_track_prune` + `altitude` + `track_classifier`); **geometría**: inactiva. **Clasificación**: activa por sidecar (`classify`), sin tocar el tracker.
+- **Postfiltro**: activo en el baseline (`tube_merge` + `stitch_fragments` + `small_track_prune` + `altitude`; `track_classifier` desactivado); **geometría**: inactiva. **Clasificación**: activa por sidecar (`classify`), sin tocar el tracker.
 - **Límites de `σ`, radio y velocidad**: cotas físicas/geométricas del escenario.
 - **Prefiltro**: activo en el baseline; quita `Unknown`, `cyber` y detecciones con `det_conf<0.9`. El resto de filtros queda disponible pero desactivado.
 - **Scores de sensor**: `det_conf` y `class_conf` no son fiables por detección; el tipo de sensor y la clase normalizada sí discriminan.
 
-La calibración de `σ` usa `test` (único GT) y no se ajusta con GOSPA; sin prefiltro cuesta 87.76 frente a 83.78 del baseline anterior, aceptado por robustez. Con el prefiltro, la latencia, la velocidad reportada al nacer y el postfiltro actuales el baseline es 77.19. Con datos o sensores nuevos hay que recalibrar.
+La calibración de `σ` usa `test` (único GT) y no se ajusta con GOSPA; sin prefiltro cuesta 87.76 frente a 83.78 del baseline anterior, aceptado por robustez. Con la config actual el baseline es 68.52 (rejilla completa). Con datos o sensores nuevos hay que recalibrar.
 
 ## TODO
 
