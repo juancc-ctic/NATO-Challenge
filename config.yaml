@@ -192,6 +192,38 @@ tracker:
       Echo_UXYJ: -3500
     # Excepciones por iteración: "split_group:sensor_id" -> offset en ms.
     split_group_sensor_offsets_ms: {}
+  # Calibración radar por sensor y mapa de clutter estático (src/radar_calibration.py).
+  # Desactivada por defecto. `scripts/fit_radar_calibration.py` ajusta con GT de
+  # `test` las correcciones LOIO (por iteración) y las de todo `test` (para `eval`).
+  # Evidencia en reports/radar_calibration/.
+  radar_calibration:
+    enabled: false
+    # Componentes a aplicar: horizontal (az/rango/traslación), vertical, sigma.
+    apply: [horizontal, vertical]
+    # Multiplica sigma_h_m/sigma_u_m si se aplica `sigma`.
+    sigma_scale: 1.0
+    # YAML con `corrections` y/o `split_group_corrections`; lo escrito aquí gana.
+    # Mejor variante probada (test LOIO, GOSPA 69.08): enabled, este fichero,
+    # apply [horizontal, vertical, sigma], sigma_scale 0.75 y clutter_map activo.
+    corrections_file: null
+    # {sensor_id: {az_deg, range_m, dn_m, de_m, u_offset_m, sensor_alt_ref_m,
+    #  sigma_h_m, sigma_u_m}}. az_deg/range_m se suman respecto al sensor;
+    # sensor_alt_ref_m: u' = u + (sensor_alt_ref_m - sensor_alt_m).
+    corrections: {}
+    # {split_group: {sensor_id: {...}}}; prioridad sobre `corrections` (LOIO).
+    split_group_corrections: {}
+    # Celdas ocupadas en >= min_occupancy de los intervalos activos del sensor
+    # (y >= min_bins intervalos) se tratan como eco fijo. Sin GT; antes del
+    # filtro de clase para usar todas las detecciones del sensor.
+    clutter_map:
+      enabled: false
+      sensor_types: [radar]
+      sensor_ids: []
+      cell_m: 25.0
+      time_bin_s: 10.0
+      min_occupancy: 0.2
+      min_bins: 3
+      neighbours: false
   # Gating: descarta asociaciones improbables antes del Húngaro.
   gating:
     method: chi2

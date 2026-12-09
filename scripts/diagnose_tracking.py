@@ -27,157 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from src.config import load_config
-
-
-def _interpolate_gt(
-    ground_truth: pd.DataFrame,
-    timestamps: np.ndarray,
-) -> tuple[np.ndarray, list[str]]:
-    """Interpola el GT de cada dron a los timestamps de track.
-
-    Devuelve una matriz `(n_timestamps, n_drones, 3)` con NaN fuera de la vida
-    de cada dron y la lista de `drone_key` en el mismo orden.
-    """
-    rows: list[np.ndarray] = []
-    keys: list[str] = []
-    for drone_key, group in ground_truth.groupby("drone_key", sort=False):
-        ordered = group.sort_values("ts_ms")
-        times = ordered["ts_ms"].to_numpy(dtype=np.int64)
-        mask = (timestamps >= times[0]) & (timestamps <= times[-1])
-        if not mask.any():
-            continue
-        values = np.full((len(timestamps), 3), np.nan, dtype=float)
-        for axis, column in enumerate(("n", "e", "u")):
-            values[mask, axis] = np.interp(
-                timestamps[mask], times, ordered[column].to_numpy(dtype=float)
-            )
-        rows.append(values)
-        keys.append(str(drone_key))
-    if not rows:
-        return np.empty((len(timestamps), 0, 3), dtype=float), []
-    return np.stack(rows, axis=1), keys
-
-
-def _evaluate_group(
-    tracks: pd.DataFrame,
-    ground_truth: pd.DataFrame,
-    c: float,
-    p: float,
-    match_distance: float,
-) -> dict[str, Any]:
-    """Calcula GOSPA y su descomposición para una iteración."""
-    timestamps = np.sort(tracks["ts_ms"].unique())
-    gt_matrix, gt_keys = _interpolate_gt(ground_truth, timestamps)
-    positions_by_time = {
-        int(timestamp): frame[["n", "e", "u"]].to_numpy(dtype=float)
-        for timestamp, frame in tracks.groupby("ts_ms", sort=False)
-    }
-    track_ids_by_time = {
-        int(timestamp): frame["track_id"].astype(str).tolist()
-        for timestamp, frame in tracks.groupby("ts_ms", sort=False)
-    }
-    gospa_values: list[float] = []
-    squared_errors: list[float] = []
-    horizontal_errors: list[float] = []
-    vertical_errors: list[float] = []
-    missed_per_ts: list[int] = []
-    false_per_ts: list[int] = []
-    gt_per_ts: list[int] = []
-    tracks_per_ts: list[int] = []
-    matched_total = 0
-    gt_total = 0
-    track_total = 0
-    false_total = 0
-    id_switches = 0
-    last_track: dict[str, str] = {}
-    for index, timestamp in enumerate(timestamps):
-        gt_positions = gt_matrix[index]
-        valid_gt = ~np.isnan(gt_positions).any(axis=1)
-        gt_positions = gt_positions[valid_gt]
-        current_gt_keys = [key for key, valid in zip(gt_keys, valid_gt) if valid]
-        if len(gt_positions) == 0:
-            continue
-        track_positions = positions_by_time.get(int(timestamp), np.empty((0, 3)))
-        track_ids = track_ids_by_time.get(int(timestamp), [])
-        distances = np.linalg.norm(
-            track_positions[:, None, :] - gt_positions[None, :, :], axis=2
-        )
-        cost = distances.copy()
-        cost[distances > c] = c * 1.0e6
-        rows, cols = linear_sum_assignment(cost)
-        matched = [
-            (int(row), int(col), float(distances[row, col]))
-            for row, col in zip(rows, cols)
-            if distances[row, col] <= c
-        ]
-        localization = sum(distance**p for _, _, distance in matched)
-        missed = len(gt_positions) - len(matched)
-        false = len(track_positions) - len(matched)
-        cardinality = (c**p / p) * (missed + false)
-        gospa_values.append((localization + cardinality) ** (1.0 / p))
-        squared_errors.extend([distance**2 for _, _, distance in matched])
-        horizontal_errors.extend(
-            [
-                float(np.linalg.norm(track_positions[row, :2] - gt_positions[col, :2])) ** 2
-                for row, col, _ in matched
-            ]
-        )
-        vertical_errors.extend(
-            [
-                float(track_positions[row, 2] - gt_positions[col, 2]) ** 2
-                for row, col, _ in matched
-            ]
-        )
-        missed_per_ts.append(missed)
-        false_per_ts.append(false)
-        gt_per_ts.append(len(gt_positions))
-        tracks_per_ts.append(len(track_positions))
-        matched_total += len(matched)
-        gt_total += len(gt_positions)
-        track_total += len(track_positions)
-        false_total += false
-        for gt_index, gt_key in enumerate(current_gt_keys):
-            if len(track_positions) == 0:
-                continue
-            distances_to_gt = np.linalg.norm(
-                track_positions - gt_positions[gt_index][None, :], axis=1
-            )
-            nearest = int(np.argmin(distances_to_gt))
-            if distances_to_gt[nearest] > match_distance:
-                continue
-            previous = last_track.get(gt_key)
-            if previous is not None and previous != track_ids[nearest]:
-                id_switches += 1
-            last_track[gt_key] = track_ids[nearest]
-    if not gospa_values:
-        return {
-            "gospa": float("nan"),
-            "rmse": float("nan"),
-            "recall": 0.0,
-            "false_ratio": 0.0,
-            "id_switches": 0,
-            "n_timestamps": 0,
-            "gt_per_ts": float("nan"),
-            "tracks_per_ts": float("nan"),
-            "missed_per_ts": float("nan"),
-            "false_per_ts": float("nan"),
-            "h_rmse": float("nan"),
-            "v_rmse": float("nan"),
-        }
-    return {
-        "gospa": float(np.mean(gospa_values)),
-        "rmse": float(np.sqrt(np.mean(squared_errors))) if squared_errors else float("nan"),
-        "recall": float(matched_total / gt_total) if gt_total else 0.0,
-        "false_ratio": float(false_total / track_total) if track_total else 0.0,
-        "id_switches": int(id_switches),
-        "n_timestamps": int(len(gospa_values)),
-        "gt_per_ts": float(np.mean(gt_per_ts)),
-        "tracks_per_ts": float(np.mean(tracks_per_ts)),
-        "missed_per_ts": float(np.mean(missed_per_ts)),
-        "false_per_ts": float(np.mean(false_per_ts)),
-        "h_rmse": float(np.sqrt(np.mean(horizontal_errors))) if horizontal_errors else float("nan"),
-        "v_rmse": float(np.sqrt(np.mean(vertical_errors))) if vertical_errors else float("nan"),
-    }
+from src.evaluate import evaluate_group
 
 
 def _coverage(
@@ -316,13 +166,14 @@ def run(config_path: Path) -> dict[str, Any]:
         row.update(_track_stats(track_group))
         row.update(_duplicates(detections[detections["split_group"] == split_group]))
         if len(gt_group):
-            primary = _evaluate_group(track_group, gt_group, c_primary, p, match_distance)
-            reference = _evaluate_group(track_group, gt_group, c_reference, p, match_distance)
+            primary = evaluate_group(track_group, gt_group, c_primary, p, match_distance)
+            reference = evaluate_group(track_group, gt_group, c_reference, p, match_distance)
             row.update({f"gospa_c{int(c_primary)}": primary["gospa"]})
             row.update({f"gospa_c{int(c_reference)}": reference["gospa"]})
+            row.update({f"gospa_empty_c{int(c_primary)}": primary["gospa_empty"]})
             row.update({f"rmse_c{int(c_primary)}": primary["rmse"]})
             row.update({f"recall_c{int(c_primary)}": primary["recall"]})
-            row.update({f"false_ratio_c{int(c_primary)}": primary["false_ratio"]})
+            row.update({f"false_ratio_c{int(c_primary)}": primary["false_track_ratio"]})
             row.update({f"id_switches_c{int(c_primary)}": primary["id_switches"]})
             row.update({f"n_timestamps_c{int(c_primary)}": primary["n_timestamps"]})
             row.update(
@@ -353,6 +204,7 @@ def run(config_path: Path) -> dict[str, Any]:
         "overall": {
             "gospa_c_primary": float(diagnostics[f"gospa_c{int(c_primary)}"].mean()),
             "gospa_c_reference": float(diagnostics[f"gospa_c{int(c_reference)}"].mean()),
+            "gospa_empty_c_primary": float(diagnostics[f"gospa_empty_c{int(c_primary)}"].mean()),
             "recall_c_primary": float(diagnostics[f"recall_c{int(c_primary)}"].mean()),
             "false_ratio_c_primary": float(diagnostics[f"false_ratio_c{int(c_primary)}"].mean()),
             "gt_det_le50": float(diagnostics["gt_det_le50"].mean()),

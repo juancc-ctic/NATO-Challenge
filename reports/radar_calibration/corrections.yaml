@@ -1,0 +1,339 @@
+# Generado por scripts/fit_radar_calibration.py. split_group_corrections: LOIO
+# (cada iteración de test ajustada con las otras); corrections: todo test (eval).
+corrections:
+  Bravo_EUIG:
+    az_deg: 0.207
+    n_pairs: 1306
+    range_m: 0.53
+    sensor_alt_ref_m: 38.11
+    sigma_h_m: 5.0
+    sigma_u_m: 5.68
+  Bravo_NYTF:
+    az_deg: -1.673
+    n_pairs: 1211
+    range_m: -1.91
+    sensor_alt_ref_m: 62.53
+    sigma_h_m: 8.94
+    sigma_u_m: 28.12
+  Charlie_IUKL:
+    az_deg: 1.141
+    n_pairs: 749
+    range_m: 1.1
+    sensor_alt_ref_m: 108.5
+    sigma_h_m: 11.78
+    sigma_u_m: 27.43
+  Charlie_UXYJ:
+    az_deg: 4.293
+    n_pairs: 62
+    range_m: 8.03
+    sensor_alt_ref_m: 78.2
+    sigma_h_m: 31.07
+    sigma_u_m: 8.16
+  Delta_EGOI:
+    az_deg: -1.043
+    n_pairs: 3742
+    range_m: -3.55
+    sensor_alt_ref_m: 90.9
+    sigma_h_m: 5.46
+    sigma_u_m: 17.56
+  Delta_NYTF:
+    az_deg: -1.893
+    n_pairs: 1313
+    range_m: -1.66
+    sensor_alt_ref_m: 71.94
+    sigma_h_m: 5.0
+    sigma_u_m: 10.33
+  Echo_UXYJ:
+    az_deg: -0.458
+    n_pairs: 105
+    range_m: 15.16
+    sensor_alt_ref_m: 19.58
+    sigma_h_m: 5.74
+    sigma_u_m: 8.91
+split_group_corrections:
+  test:S1:I1:
+    Bravo_EUIG:
+      az_deg: 0.207
+      n_pairs: 1306
+      range_m: 0.53
+      sensor_alt_ref_m: 38.11
+      sigma_h_m: 5.0
+      sigma_u_m: 5.68
+    Bravo_NYTF:
+      az_deg: -1.673
+      n_pairs: 1211
+      range_m: -1.91
+      sensor_alt_ref_m: 62.53
+      sigma_h_m: 8.94
+      sigma_u_m: 28.12
+    Charlie_IUKL:
+      az_deg: 1.126
+      n_pairs: 726
+      range_m: 1.5
+      sensor_alt_ref_m: 108.5
+      sigma_h_m: 11.37
+      sigma_u_m: 27.32
+    Charlie_UXYJ:
+      az_deg: 4.293
+      n_pairs: 62
+      range_m: 8.03
+      sensor_alt_ref_m: 78.2
+      sigma_h_m: 31.07
+      sigma_u_m: 8.16
+    Delta_EGOI:
+      az_deg: -1.045
+      n_pairs: 3483
+      range_m: -3.27
+      sensor_alt_ref_m: 92.49
+      sigma_h_m: 5.58
+      sigma_u_m: 16.72
+    Delta_NYTF:
+      az_deg: -1.872
+      n_pairs: 1019
+      range_m: -1.56
+      sensor_alt_ref_m: 72.91
+      sigma_h_m: 5.0
+      sigma_u_m: 9.44
+    Echo_UXYJ:
+      az_deg: -0.458
+      n_pairs: 105
+      range_m: 15.16
+      sensor_alt_ref_m: 19.58
+      sigma_h_m: 5.74
+      sigma_u_m: 8.91
+  test:S2:I2:
+    Bravo_EUIG:
+      az_deg: 0.207
+      n_pairs: 1306
+      range_m: 0.53
+      sensor_alt_ref_m: 38.11
+      sigma_h_m: 5.0
+      sigma_u_m: 5.68
+    Bravo_NYTF:
+      az_deg: -1.673
+      n_pairs: 1211
+      range_m: -1.91
+      sensor_alt_ref_m: 62.53
+      sigma_h_m: 8.94
+      sigma_u_m: 28.12
+    Charlie_IUKL:
+      az_deg: 1.142
+      n_pairs: 478
+      range_m: -0.4
+      sensor_alt_ref_m: 116.48
+      sigma_h_m: 13.47
+      sigma_u_m: 37.76
+    Delta_EGOI:
+      az_deg: -1.036
+      n_pairs: 3482
+      range_m: -3.46
+      sensor_alt_ref_m: 91.49
+      sigma_h_m: 5.68
+      sigma_u_m: 17.66
+    Delta_NYTF:
+      az_deg: -1.845
+      n_pairs: 766
+      range_m: -1.78
+      sensor_alt_ref_m: 61.7
+      sigma_h_m: 6.0
+      sigma_u_m: 21.73
+    Echo_UXYJ:
+      az_deg: -0.458
+      n_pairs: 105
+      range_m: 15.16
+      sensor_alt_ref_m: 19.58
+      sigma_h_m: 5.74
+      sigma_u_m: 8.91
+  test:S3:I1:
+    Bravo_EUIG:
+      az_deg: 0.207
+      n_pairs: 1306
+      range_m: 0.53
+      sensor_alt_ref_m: 38.11
+      sigma_h_m: 5.0
+      sigma_u_m: 5.68
+    Bravo_NYTF:
+      az_deg: -1.673
+      n_pairs: 1211
+      range_m: -1.91
+      sensor_alt_ref_m: 62.53
+      sigma_h_m: 8.94
+      sigma_u_m: 28.12
+    Charlie_IUKL:
+      az_deg: 1.141
+      n_pairs: 749
+      range_m: 1.1
+      sensor_alt_ref_m: 108.5
+      sigma_h_m: 11.78
+      sigma_u_m: 27.43
+    Charlie_UXYJ:
+      az_deg: 4.293
+      n_pairs: 62
+      range_m: 8.03
+      sensor_alt_ref_m: 78.2
+      sigma_h_m: 31.07
+      sigma_u_m: 8.16
+    Delta_EGOI:
+      az_deg: -1.08
+      n_pairs: 2432
+      range_m: -4.14
+      sensor_alt_ref_m: 91.74
+      sigma_h_m: 5.0
+      sigma_u_m: 18.73
+    Delta_NYTF:
+      az_deg: -1.892
+      n_pairs: 1295
+      range_m: -1.66
+      sensor_alt_ref_m: 72.06
+      sigma_h_m: 5.0
+      sigma_u_m: 10.26
+    Echo_UXYJ:
+      az_deg: -0.458
+      n_pairs: 105
+      range_m: 15.16
+      sensor_alt_ref_m: 19.58
+      sigma_h_m: 5.74
+      sigma_u_m: 8.91
+  test:S3:I2:
+    Bravo_EUIG:
+      az_deg: 0.16
+      n_pairs: 1116
+      range_m: 0.74
+      sensor_alt_ref_m: 37.42
+      sigma_h_m: 5.0
+      sigma_u_m: 5.19
+    Bravo_NYTF:
+      az_deg: -1.672
+      n_pairs: 731
+      range_m: -1.24
+      sensor_alt_ref_m: 56.51
+      sigma_h_m: 7.61
+      sigma_u_m: 29.7
+    Charlie_IUKL:
+      az_deg: 1.102
+      n_pairs: 610
+      range_m: 1.32
+      sensor_alt_ref_m: 105.82
+      sigma_h_m: 11.64
+      sigma_u_m: 24.86
+    Charlie_UXYJ:
+      az_deg: 4.293
+      n_pairs: 62
+      range_m: 8.03
+      sensor_alt_ref_m: 78.2
+      sigma_h_m: 31.07
+      sigma_u_m: 8.16
+    Delta_EGOI:
+      az_deg: -0.997
+      n_pairs: 2282
+      range_m: -3.72
+      sensor_alt_ref_m: 84.27
+      sigma_h_m: 5.0
+      sigma_u_m: 17.31
+    Delta_NYTF:
+      az_deg: -1.893
+      n_pairs: 1313
+      range_m: -1.66
+      sensor_alt_ref_m: 71.94
+      sigma_h_m: 5.0
+      sigma_u_m: 10.33
+    Echo_UXYJ:
+      az_deg: -0.458
+      n_pairs: 105
+      range_m: 15.16
+      sensor_alt_ref_m: 19.58
+      sigma_h_m: 5.74
+      sigma_u_m: 8.91
+  test:S3:I3:
+    Bravo_EUIG:
+      az_deg: 0.208
+      n_pairs: 1298
+      range_m: 0.53
+      sensor_alt_ref_m: 38.16
+      sigma_h_m: 5.0
+      sigma_u_m: 5.62
+    Bravo_NYTF:
+      az_deg: -1.58
+      n_pairs: 775
+      range_m: -2.38
+      sensor_alt_ref_m: 70.12
+      sigma_h_m: 11.75
+      sigma_u_m: 23.15
+    Charlie_IUKL:
+      az_deg: 1.148
+      n_pairs: 526
+      range_m: 0.17
+      sensor_alt_ref_m: 110.01
+      sigma_h_m: 12.62
+      sigma_u_m: 24.21
+    Charlie_UXYJ:
+      az_deg: 4.293
+      n_pairs: 62
+      range_m: 8.03
+      sensor_alt_ref_m: 78.2
+      sigma_h_m: 31.07
+      sigma_u_m: 8.16
+    Delta_EGOI:
+      az_deg: -1.042
+      n_pairs: 3288
+      range_m: -3.44
+      sensor_alt_ref_m: 91.52
+      sigma_h_m: 5.62
+      sigma_u_m: 17.74
+    Delta_NYTF:
+      az_deg: -1.935
+      n_pairs: 859
+      range_m: -1.71
+      sensor_alt_ref_m: 74.65
+      sigma_h_m: 5.0
+      sigma_u_m: 6.12
+  test:S4:I4:
+    Bravo_EUIG:
+      az_deg: 0.378
+      n_pairs: 198
+      range_m: -0.49
+      sensor_alt_ref_m: 42.49
+      sigma_h_m: 5.81
+      sigma_u_m: 5.0
+    Bravo_NYTF:
+      az_deg: -1.706
+      n_pairs: 915
+      range_m: -2.17
+      sensor_alt_ref_m: 56.33
+      sigma_h_m: 8.36
+      sigma_u_m: 29.94
+    Charlie_IUKL:
+      az_deg: 1.176
+      n_pairs: 652
+      range_m: 2.16
+      sensor_alt_ref_m: 107.5
+      sigma_h_m: 10.67
+      sigma_u_m: 25.93
+    Charlie_UXYJ:
+      az_deg: 4.293
+      n_pairs: 62
+      range_m: 8.03
+      sensor_alt_ref_m: 78.2
+      sigma_h_m: 31.07
+      sigma_u_m: 8.16
+    Delta_EGOI:
+      az_deg: -1.043
+      n_pairs: 3742
+      range_m: -3.55
+      sensor_alt_ref_m: 90.9
+      sigma_h_m: 5.46
+      sigma_u_m: 17.56
+    Delta_NYTF:
+      az_deg: -1.893
+      n_pairs: 1313
+      range_m: -1.66
+      sensor_alt_ref_m: 71.94
+      sigma_h_m: 5.0
+      sigma_u_m: 10.33
+    Echo_UXYJ:
+      az_deg: -0.458
+      n_pairs: 105
+      range_m: 15.16
+      sensor_alt_ref_m: 19.58
+      sigma_h_m: 5.74
+      sigma_u_m: 8.91

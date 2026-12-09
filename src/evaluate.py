@@ -31,14 +31,20 @@ def _positions(frame: pd.DataFrame) -> np.ndarray:
     return np.nan_to_num(values, nan=0.0)
 
 
+GRID_STEP_MS = 100
+
+
 def _match_positions(
     track_positions: np.ndarray,
     gt_positions: np.ndarray,
     c: float,
+    p: float = 2.0,
 ) -> list[tuple[int, int, float]]:
-    """[evaluación] Empareja tracks y GT con coste truncado.
+    """[evaluación] Empareja tracks y GT con el coste GOSPA `min(d, c)^p`.
 
-    Pertenece a evaluación: es la asociación interna de GOSPA.
+    Pertenece a evaluación: es la asociación interna de GOSPA. Un par a
+    distancia >= c cuesta lo mismo que dejar ambos sin emparejar, así que no
+    cuenta como emparejado.
     """
     if len(track_positions) == 0 or len(gt_positions) == 0:
         return []
@@ -46,14 +52,11 @@ def _match_positions(
         track_positions[:, None, :] - gt_positions[None, :, :],
         axis=2,
     )
-    # Los pares a más de c no cuentan como emparejados.
-    cost = distances.copy()
-    cost[distances > c] = c * 1.0e6
-    rows, cols = linear_sum_assignment(cost)
+    rows, cols = linear_sum_assignment(np.minimum(distances, c) ** p)
     return [
         (int(row), int(col), float(distances[row, col]))
         for row, col in zip(rows, cols)
-        if distances[row, col] <= c
+        if distances[row, col] < c
     ]
 
 
@@ -63,17 +66,15 @@ def gospa(
     c: float = 100.0,
     p: float = 2.0,
 ) -> tuple[float, list[tuple[int, int, float]]]:
-    """[evaluación] Calcula GOSPA y los pares emparejados.
+    """[evaluación] Calcula GOSPA (alpha=2) y los pares emparejados.
 
     Pertenece a evaluación: es una métrica posterior al tracker.
     """
-    # Localización de pares + penalización por GT no detectado y tracks falsos.
-    matched = _match_positions(track_positions, gt_positions, c)
-    matched_count = len(matched)
+    matched = _match_positions(track_positions, gt_positions, c, p)
     localization = sum(distance**p for _, _, distance in matched)
-    missed = len(gt_positions) - matched_count
-    false = len(track_positions) - matched_count
-    cardinality = (c**p / p) * (missed + false)
+    missed = len(gt_positions) - len(matched)
+    false = len(track_positions) - len(matched)
+    cardinality = (c**p / 2.0) * (missed + false)
     value = (localization + cardinality) ** (1.0 / p)
     return float(value), matched
 
@@ -98,7 +99,7 @@ def _interpolate_ground_truth(
     tracks: Mapping[str, tuple[np.ndarray, np.ndarray]],
     timestamp: int,
 ) -> tuple[list[str], np.ndarray]:
-    """[evaluación] Interpola el GT a un timestamp de track.
+    """[evaluación] Interpola el GT a un timestamp.
 
     Pertenece a evaluación: interpola la referencia.
     """
@@ -110,10 +111,7 @@ def _interpolate_ground_truth(
         keys.append(drone_key)
         positions.append(
             np.asarray(
-                [
-                    np.interp(timestamp, times, values[:, axis])
-                    for axis in range(3)
-                ],
+                [np.interp(timestamp, times, values[:, axis]) for axis in range(3)],
                 dtype=float,
             )
         )
@@ -122,23 +120,118 @@ def _interpolate_ground_truth(
     return keys, np.vstack(positions)
 
 
-def _nearest_track(
-    position: np.ndarray,
-    track_positions: np.ndarray,
-    track_ids: list[str],
-    max_distance: float,
-) -> str | None:
-    """[evaluación] Busca el track más cercano a un punto GT.
+def evaluation_grid(ground_truth: pd.DataFrame) -> np.ndarray:
+    """[evaluación] Rejilla oficial: cada 100 ms del primer al último GT.
 
-    Pertenece a evaluación: se usa para recall e ID switches.
+    Pertenece a evaluación: reproduce los timestamps de la plantilla Excel,
+    que es donde se puntúa, haya o no tracks.
     """
-    if len(track_positions) == 0:
-        return None
-    distances = np.linalg.norm(track_positions - position[None, :], axis=1)
-    index = int(np.argmin(distances))
-    if distances[index] > max_distance:
-        return None
-    return track_ids[index]
+    first = int(ground_truth["ts_ms"].min())
+    last = int(ground_truth["ts_ms"].max())
+    return np.arange(first, last + 1, GRID_STEP_MS, dtype=np.int64)
+
+
+def _interpolate_on_grid(
+    ground_truth: pd.DataFrame,
+    grid: np.ndarray,
+) -> tuple[np.ndarray, list[str]]:
+    """[evaluación] GT por dron en la rejilla: `(n_ts, n_drones, 3)`, NaN fuera de vida."""
+    rows: list[np.ndarray] = []
+    keys: list[str] = []
+    for drone_key, group in ground_truth.groupby("drone_key", sort=True):
+        ordered = group.sort_values("ts_ms")
+        times = ordered["ts_ms"].to_numpy(dtype=np.int64)
+        mask = (grid >= times[0]) & (grid <= times[-1])
+        values = np.full((len(grid), 3), np.nan, dtype=float)
+        positions = _positions(ordered)
+        for axis in range(3):
+            values[mask, axis] = np.interp(grid[mask], times, positions[:, axis])
+        rows.append(values)
+        keys.append(str(drone_key))
+    if not rows:
+        return np.empty((len(grid), 0, 3), dtype=float), []
+    return np.stack(rows, axis=1), keys
+
+
+def evaluate_group(
+    tracks: pd.DataFrame,
+    ground_truth: pd.DataFrame,
+    c: float,
+    p: float,
+    match_distance: float = 50.0,
+) -> dict[str, Any]:
+    """[evaluación] Métricas de una iteración sobre la rejilla oficial completa.
+
+    Pertenece a evaluación. Cuenta todos los timestamps de la plantilla: los
+    que no tienen tracks pagan sus GT perdidos y los que no tienen GT pagan sus
+    tracks falsos. `gospa_empty` es la referencia de entregar el Excel vacío.
+    """
+    grid = evaluation_grid(ground_truth)
+    gt_matrix, gt_keys = _interpolate_on_grid(ground_truth, grid)
+    tracks = tracks[tracks["ts_ms"].isin(grid)]
+    by_time = {
+        int(timestamp): (_positions(frame), frame["track_id"].astype(str).tolist())
+        for timestamp, frame in tracks.groupby("ts_ms", sort=False)
+    }
+    empty = (np.empty((0, 3), dtype=float), [])
+    gospa_values = np.zeros(len(grid), dtype=float)
+    empty_values = np.zeros(len(grid), dtype=float)
+    squared: list[float] = []
+    horizontal: list[float] = []
+    vertical: list[float] = []
+    matched_total = gt_total = track_total = 0
+    no_track_ts = 0
+    id_switches = 0
+    last_track: dict[str, str] = {}
+    half = c**p / 2.0
+    for index, timestamp in enumerate(grid):
+        gt_row = gt_matrix[index]
+        valid = ~np.isnan(gt_row).any(axis=1)
+        gt_positions = gt_row[valid]
+        track_positions, track_ids = by_time.get(int(timestamp), empty)
+        value, matched = gospa(track_positions, gt_positions, c, p)
+        gospa_values[index] = value
+        empty_values[index] = (half * len(gt_positions)) ** (1.0 / p)
+        matched_total += len(matched)
+        gt_total += len(gt_positions)
+        track_total += len(track_positions)
+        if len(track_positions) == 0 and len(gt_positions) > 0:
+            no_track_ts += 1
+        for row, col, distance in matched:
+            squared.append(distance**2)
+            horizontal.append(float(np.sum((track_positions[row, :2] - gt_positions[col, :2]) ** 2)))
+            vertical.append(float((track_positions[row, 2] - gt_positions[col, 2]) ** 2))
+        if len(track_positions) == 0:
+            continue
+        # ID switches: track más cercano por dron y cambio de identidad.
+        keys = [key for key, ok in zip(gt_keys, valid) if ok]
+        for gt_index, gt_key in enumerate(keys):
+            distances = np.linalg.norm(track_positions - gt_positions[gt_index][None, :], axis=1)
+            nearest = int(np.argmin(distances))
+            if distances[nearest] > match_distance:
+                continue
+            previous = last_track.get(gt_key)
+            if previous is not None and previous != track_ids[nearest]:
+                id_switches += 1
+            last_track[gt_key] = track_ids[nearest]
+    n_ts = len(grid)
+    false_total = track_total - matched_total
+    return {
+        "gospa": float(gospa_values.mean()) if n_ts else float("nan"),
+        "gospa_empty": float(empty_values.mean()) if n_ts else float("nan"),
+        "rmse": float(np.sqrt(np.mean(squared))) if squared else float("nan"),
+        "h_rmse": float(np.sqrt(np.mean(horizontal))) if horizontal else float("nan"),
+        "v_rmse": float(np.sqrt(np.mean(vertical))) if vertical else float("nan"),
+        "recall": float(matched_total / gt_total) if gt_total else 0.0,
+        "false_track_ratio": float(false_total / track_total) if track_total else 0.0,
+        "gt_per_ts": float(gt_total / n_ts) if n_ts else float("nan"),
+        "tracks_per_ts": float(track_total / n_ts) if n_ts else float("nan"),
+        "missed_per_ts": float((gt_total - matched_total) / n_ts) if n_ts else float("nan"),
+        "false_per_ts": float(false_total / n_ts) if n_ts else float("nan"),
+        "no_track_ts_ratio": float(no_track_ts / n_ts) if n_ts else float("nan"),
+        "id_switches": int(id_switches),
+        "n_timestamps": int(n_ts),
+    }
 
 
 def evaluate(
@@ -146,81 +239,25 @@ def evaluate(
     ground_truth: pd.DataFrame,
     cfg: Any = None,
 ) -> dict[str, Any]:
-    """[evaluación] Calcula las métricas por iteración.
+    """[evaluación] Calcula las métricas por iteración con GT.
 
-    Pertenece a evaluación: compara tracks contra ground truth.
+    Pertenece a evaluación: compara tracks contra ground truth. Toda iteración
+    con GT se evalúa, aunque no tenga tracks.
     """
     evaluation_cfg = _subcfg(cfg, "evaluation")
     c = float(evaluation_cfg.get("gospa_c_m", 100.0))
     p = float(evaluation_cfg.get("gospa_p", 2.0))
     match_distance = float(evaluation_cfg.get("match_distance_m", 50.0))
     groups: list[dict[str, Any]] = []
-    # Cada iteración se evalúa contra su propio GT.
-    for split_group, track_group in tracks.groupby("split_group", sort=False):
-        gt_group = ground_truth[ground_truth["split_group"] == split_group]
-        if gt_group.empty or track_group.empty:
-            continue
-        gt_by_drone = _build_ground_truth(gt_group)
-        track_times = np.sort(track_group["ts_ms"].unique())
-        gospa_values: list[float] = []
-        squared_errors: list[float] = []
-        matched_total = 0
-        gt_total = 0
-        track_total = 0
-        false_total = 0
-        id_switches = 0
-        last_track: dict[str, str] = {}
-        # Timestamp a timestamp: interpola GT, empareja y acumula.
-        for timestamp in track_times:
-            gt_keys, gt_positions = _interpolate_ground_truth(
-                gt_by_drone, int(timestamp)
-            )
-            if not gt_keys:
-                continue
-            current_tracks = track_group[track_group["ts_ms"] == timestamp]
-            track_positions = _positions(current_tracks)
-            track_ids = current_tracks["track_id"].astype(str).tolist()
-            value, matched = gospa(track_positions, gt_positions, c, p)
-            gospa_values.append(value)
-            squared_errors.extend([distance**2 for _, _, distance in matched])
-            matched_total += len(matched)
-            gt_total += len(gt_positions)
-            track_total += len(track_positions)
-            false_total += len(track_positions) - len(matched)
-            # ID switches: track más cercano por dron y cambio de identidad.
-            for gt_index, gt_key in enumerate(gt_keys):
-                nearest = _nearest_track(
-                    gt_positions[gt_index],
-                    track_positions,
-                    track_ids,
-                    match_distance,
-                )
-                if nearest is None:
-                    continue
-                previous = last_track.get(gt_key)
-                if previous is not None and previous != nearest:
-                    id_switches += 1
-                last_track[gt_key] = nearest
-        if not gospa_values:
-            continue
-        groups.append(
-            {
-                "split_group": str(split_group),
-                "gospa": float(np.mean(gospa_values)),
-                "rmse": float(np.sqrt(np.mean(squared_errors)))
-                if squared_errors
-                else float("nan"),
-                "recall": float(matched_total / gt_total) if gt_total else 0.0,
-                "false_track_ratio": float(false_total / track_total)
-                if track_total
-                else 0.0,
-                "id_switches": int(id_switches),
-                "n_timestamps": int(len(gospa_values)),
-            }
-        )
+    for split_group, gt_group in ground_truth.groupby("split_group", sort=True):
+        track_group = tracks[tracks["split_group"] == split_group]
+        row = {"split_group": str(split_group)}
+        row.update(evaluate_group(track_group, gt_group, c, p, match_distance))
+        groups.append(row)
     if not groups:
         return {
             "gospa": float("nan"),
+            "gospa_empty": float("nan"),
             "rmse": float("nan"),
             "recall": 0.0,
             "false_track_ratio": 0.0,
@@ -228,15 +265,16 @@ def evaluate(
             "n_groups": 0,
             "groups": [],
         }
+    frame = pd.DataFrame(groups)
     return {
-        "gospa": float(np.mean([row["gospa"] for row in groups])),
-        "rmse": float(np.mean([row["rmse"] for row in groups])),
-        "recall": float(np.mean([row["recall"] for row in groups])),
-        "false_track_ratio": float(
-            np.mean([row["false_track_ratio"] for row in groups])
-        ),
-        "id_switches": int(sum(row["id_switches"] for row in groups)),
-        "n_groups": int(len(groups)),
+        "gospa": float(frame["gospa"].mean()),
+        "gospa_empty": float(frame["gospa_empty"].mean()),
+        "rmse": float(frame["rmse"].mean()),
+        "recall": float(frame["recall"].mean()),
+        "false_track_ratio": float(frame["false_track_ratio"].mean()),
+        "false_per_ts": float(frame["false_per_ts"].mean()),
+        "id_switches": int(frame["id_switches"].sum()),
+        "n_groups": int(len(frame)),
         "groups": groups,
     }
 

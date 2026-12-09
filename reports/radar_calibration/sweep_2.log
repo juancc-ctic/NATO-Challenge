@@ -1,0 +1,7 @@
+                 gospa   empty  recall  false_per_ts  ids  n
+variant                                                     
+cal_sig1        69.250  69.464   0.156         0.366   57  6
+cal_sig2        69.607  69.464   0.155         0.393   60  6
+cal_clut_noclf  69.755  69.464   0.152         0.378   57  6
+cal_sig3        69.794  69.464   0.153         0.400   62  6
+cal_clut_noalt  70.087  69.464   0.153         0.415   58  6
