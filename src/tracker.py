@@ -21,6 +21,7 @@ from src.postfilter import postprocess_tracks
 from src.prefilter import preprocess_detections
 from src.resample import resample_tracks
 from src.schema import TRACK_COLUMNS
+from src.selfreport import build_selfreport_tracks, merge_selfreport
 
 
 @dataclass
@@ -57,7 +58,7 @@ def _tracker_config(cfg: Any) -> Mapping[str, Any]:
     """
     if hasattr(cfg, "data"):
         tracker_cfg = dict(cfg.data.get("tracker", {}) or {})
-        for key in ("prefilter", "postfilter"):
+        for key in ("prefilter", "postfilter", "selfreport"):
             if key in cfg.data:
                 tracker_cfg[key] = cfg.data[key]
         return tracker_cfg
@@ -720,6 +721,7 @@ def run_tracker(detections: pd.DataFrame, cfg: Any) -> pd.DataFrame:
     assignment_method = str(
         _subcfg(tracker_cfg, "association").get("method", "hungarian")
     )
+    selfreport_enabled = bool(_subcfg(tracker_cfg, "selfreport").get("enabled", False))
     # Prefiltro: limpia y descarta detecciones no plausibles.
     frame = preprocess_detections(detections, tracker_cfg)
     if frame.empty:
@@ -851,6 +853,11 @@ def run_tracker(detections: pd.DataFrame, cfg: Any) -> pd.DataFrame:
         if not output_tentative and not resampled.empty:
             resampled = resampled[resampled["status"] != "tentative"]
         resampled = postprocess_tracks(resampled, tracker_cfg, grid_ms)
+        # Tracks autorreportados por serial (cyber/RF), sin prefiltro.
+        if selfreport_enabled:
+            raw_group = detections[detections["split_group"] == split_group]
+            own = build_selfreport_tracks(raw_group, tracker_cfg, grid_ms)
+            resampled = merge_selfreport(resampled, own, tracker_cfg)
         resampled = _renumber_track_ids(resampled)
         output.append(resampled)
     if not output:

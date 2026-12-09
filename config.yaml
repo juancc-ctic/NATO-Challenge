@@ -355,6 +355,36 @@ postfilter:
     min_velocity_speed_mps: 1.0  # por debajo, el rumbo no es fiable
     keep: earliest              # earliest | longest | hits
 
+# Tracks de sensores autorreportados (cyber DroneID/Remote ID y RF con
+# posición), por serial, fusionados con la salida del EKF tras el postfiltro.
+# Desactivado por defecto. Evidencia en `reports/cyber_rf/`.
+selfreport:
+  enabled: false
+  sensor_types: [cyber, rf]
+  # Non-drone = home point; UAS Transmitter = piloto/mando: no son el dron.
+  classes: [Rotary Wing UAS]
+  require_serial: true
+  exclude_sensor_ids: []
+  # Retraso medido contra GT: cyber ~1 s tarde, RF ILYS sin retraso.
+  latency_ms_by_type: {cyber: -1000, rf: 0}
+  # agl: altura sobre despegue + cota del terreno | msl: absoluta (0 = ausente)
+  # | none: cota del terreno + default_agl_m.
+  altitude_mode_by_sensor_code: {STUG: agl, CEQX: msl}
+  site_ground_alt_m: 73.0       # cota elipsoidal del terreno del sitio, en m
+  default_agl_m: 30.0           # altura supuesta si el sensor no la da, en m
+  altitude_fill_s: 30.0         # RF sin altitud toma la del mismo serial a <= s (0 = no)
+  stale_s: 3.0                  # una posición repetida exacta solo vale esto
+  max_speed_mps: 45.0           # salto implícito máximo entre reportes
+  max_gap_s: 5.0                # hueco máximo para interpolar; si no, corta
+  coast_s: 1.0                  # extrapolación tras el último reporte
+  lead_s: 0.0                   # adelanto antes del primer reporte
+  min_points: 2
+  smooth_points: 1              # media móvil sobre reportes (1 = sin suavizar)
+  sigma_m: 20.0
+  # Fusión con EKF: absorbe puntos EKF a <= radio horizontal del track propio.
+  absorb_radius_m: 50.0
+  absorb_track_ratio: 0.5       # si pierde >= esta fracción solapada, se borra entero
+
 # Pesos y umbrales para clasificar por voto de sensores.
 # `sensor_weights` sigue siendo placeholder; el sidecar usa el bloque `wing`.
 classification:
