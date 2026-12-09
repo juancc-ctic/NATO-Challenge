@@ -197,15 +197,15 @@ tracker:
   # `test` las correcciones LOIO (por iteración) y las de todo `test` (para `eval`).
   # Evidencia en reports/radar_calibration/.
   radar_calibration:
-    enabled: false
+    enabled: true
     # Componentes a aplicar: horizontal (az/rango/traslación), vertical, sigma.
-    apply: [horizontal, vertical]
+    apply: [horizontal, vertical, sigma]
     # Multiplica sigma_h_m/sigma_u_m si se aplica `sigma`.
-    sigma_scale: 1.0
+    sigma_scale: 0.75
     # YAML con `corrections` y/o `split_group_corrections`; lo escrito aquí gana.
     # Mejor variante probada (test LOIO, GOSPA 69.08): enabled, este fichero,
     # apply [horizontal, vertical, sigma], sigma_scale 0.75 y clutter_map activo.
-    corrections_file: null
+    corrections_file: reports/radar_calibration/corrections.yaml
     # {sensor_id: {az_deg, range_m, dn_m, de_m, u_offset_m, sensor_alt_ref_m,
     #  sigma_h_m, sigma_u_m}}. az_deg/range_m se suman respecto al sensor;
     # sensor_alt_ref_m: u' = u + (sensor_alt_ref_m - sensor_alt_m).
@@ -216,7 +216,7 @@ tracker:
     # (y >= min_bins intervalos) se tratan como eco fijo. Sin GT; antes del
     # filtro de clase para usar todas las detecciones del sensor.
     clutter_map:
-      enabled: false
+      enabled: true
       sensor_types: [radar]
       sensor_ids: []
       cell_m: 25.0
@@ -268,8 +268,8 @@ tracker:
     hits_to_confirm: 3
     # Tracks Unknown necesitan más hits para confirmar (probado 4/5; 5 mejor).
     hits_to_confirm_unknown: 5
-    # Probado 1/2/3/5; 3 baja GOSPA sin perder recall.
-    max_coast_s: 3.0
+    # Rejilla completa con radar calibrado + cyber/RF: 2 s mejor (67.84).
+    max_coast_s: 2.0
     # No tuneado; los tentative no se emiten.
     max_tentative_misses: 3
     # Probado 15/25/50/100; 100 sigue siendo el mejor GOSPA.
@@ -364,10 +364,14 @@ postfilter:
     min_median_alt_m: 15.0
 
   # --- track_classifier: probabilidad de que un track sea real ---
+  # Validado leave-one-out con radar calibrado + cyber/RF: 0.7 da 68.47 frente
+  # a 68.52 sin clasificador (in-sample 67.84 era optimista). Desactivado; los
+  # modelos LOO salen de scripts/fit_track_classifier_loo.py.
   track_classifier:
-    enabled: true
-    model_path: models/track_classifier.json
-    threshold: 0.3
+    enabled: false
+    model_path: models/track_classifier_integration.json
+    threshold: 0.7
+    model_path_by_split_group: {}
 
   # --- stitch_fragments: une fragmentos secuenciales del mismo objeto ---
   # Reetiqueta el fragmento nuevo con el ID del fragmento antiguo; no interpola.
@@ -391,7 +395,7 @@ postfilter:
 # posición), por serial, fusionados con la salida del EKF tras el postfiltro.
 # Desactivado por defecto. Evidencia en `reports/cyber_rf/`.
 selfreport:
-  enabled: false
+  enabled: true
   sensor_types: [cyber, rf]
   # Non-drone = home point; UAS Transmitter = piloto/mando: no son el dron.
   classes: [Rotary Wing UAS]

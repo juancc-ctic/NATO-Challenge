@@ -649,7 +649,8 @@ Probado y revertido: `merge_distance` 15/25/50, `hits_to_confirm` 2/4, `chi2_gat
 ### Estado actual
 
 - **Hecho**: diagnóstico reproducible, dedup natural, filtro de velocidad >90 m/s, `status` en rejilla, calibración de movimiento/gating, no emitir `tentative`, `max_coast_s=3` e iniciación multisensor temporal. Prefiltro configurable por clase, sensor, confianza y altitud.
-- **Baseline**: **77.19** a `c=50` con `drop_class_norm: [Unknown]`, `min_det_conf: 0.9`, `drop_sensor_types: [cyber]`, latencia UXYJ, velocidad reportada al nacer y postfiltro `tube_merge` + `stitch_fragments` + `small_track_prune` + `altitude` + `track_classifier`; sin prefiltro era 87.76 y con sigmas ajustados a GOSPA 83.78.
+- **Config de integración** (rama `exp-integration`, GOSPA c=50 en rejilla completa de `test`): calibración radar por sensor (LOIO) + mapa de clutter + tracks cyber/RF por serial + `max_coast_s=2` y `track_classifier` desactivado: **68.52** (Excel vacío 69.46; baseline anterior 72.84), recall 0.150, falsos/ts 0.30. Bate al vacío en 4/6 iteraciones; `S3:I3` (64.1 vs 58.9) y `S3:I1` (74.2 vs 73.8) no.
+- **Clasificador de tracks validado leave-one-out** (`scripts/fit_track_classifier_loo.py`): umbral 0.7 da 68.47 frente a 68.52 sin él; el 67.84 dentro de muestra era optimista. Se desactiva. Evidencia en `reports/sweeps/integration*.csv` y `classifier_loo.csv`.
 - **Clasificación**: integrada como sidecar (`classify`), sin tocar el tracker congelado. Accuracy por track en `test` 0.627 (sin altitud); pendiente mejorar el recall (>0.75).
 - **Pendiente**: reducir tracks fantasma de radar con clase dron y congelar para `eval`. Solo-azimut ya está probado y descartado como mejora; sus actualizaciones siguen generando líneas radiales.
 

@@ -1,0 +1,255 @@
+- name: base
+- name: S
+- name: R
+  set:
+    tracker.radar_calibration.enabled: true
+    tracker.radar_calibration.corrections_file: reports/radar_calibration/corrections.yaml
+    tracker.radar_calibration.apply: &id001
+    - horizontal
+    - vertical
+    - sigma
+    tracker.radar_calibration.sigma_scale: 0.75
+    tracker.radar_calibration.clutter_map.enabled: true
+- name: RS
+  set:
+    tracker.radar_calibration.enabled: true
+    tracker.radar_calibration.corrections_file: reports/radar_calibration/corrections.yaml
+    tracker.radar_calibration.apply: *id001
+    tracker.radar_calibration.sigma_scale: 0.75
+    tracker.radar_calibration.clutter_map.enabled: true
+    selfreport.enabled: true
+- name: R_coast2
+  set:
+    tracker.radar_calibration.enabled: true
+    tracker.radar_calibration.corrections_file: reports/radar_calibration/corrections.yaml
+    tracker.radar_calibration.apply: *id001
+    tracker.radar_calibration.sigma_scale: 0.75
+    tracker.radar_calibration.clutter_map.enabled: true
+    tracker.lifecycle.max_coast_s: 2.0
+- name: RS_coast2
+  set:
+    tracker.radar_calibration.enabled: true
+    tracker.radar_calibration.corrections_file: reports/radar_calibration/corrections.yaml
+    tracker.radar_calibration.apply: *id001
+    tracker.radar_calibration.sigma_scale: 0.75
+    tracker.radar_calibration.clutter_map.enabled: true
+    selfreport.enabled: true
+    tracker.lifecycle.max_coast_s: 2.0
+- name: R_coast1
+  set:
+    tracker.radar_calibration.enabled: true
+    tracker.radar_calibration.corrections_file: reports/radar_calibration/corrections.yaml
+    tracker.radar_calibration.apply: *id001
+    tracker.radar_calibration.sigma_scale: 0.75
+    tracker.radar_calibration.clutter_map.enabled: true
+    tracker.lifecycle.max_coast_s: 1.0
+- name: RS_coast1
+  set:
+    tracker.radar_calibration.enabled: true
+    tracker.radar_calibration.corrections_file: reports/radar_calibration/corrections.yaml
+    tracker.radar_calibration.apply: *id001
+    tracker.radar_calibration.sigma_scale: 0.75
+    tracker.radar_calibration.clutter_map.enabled: true
+    selfreport.enabled: true
+    tracker.lifecycle.max_coast_s: 1.0
+- name: R_coast0.5
+  set:
+    tracker.radar_calibration.enabled: true
+    tracker.radar_calibration.corrections_file: reports/radar_calibration/corrections.yaml
+    tracker.radar_calibration.apply: *id001
+    tracker.radar_calibration.sigma_scale: 0.75
+    tracker.radar_calibration.clutter_map.enabled: true
+    tracker.lifecycle.max_coast_s: 0.5
+- name: RS_coast0.5
+  set:
+    tracker.radar_calibration.enabled: true
+    tracker.radar_calibration.corrections_file: reports/radar_calibration/corrections.yaml
+    tracker.radar_calibration.apply: *id001
+    tracker.radar_calibration.sigma_scale: 0.75
+    tracker.radar_calibration.clutter_map.enabled: true
+    selfreport.enabled: true
+    tracker.lifecycle.max_coast_s: 0.5
+- name: R_clf0.5
+  set:
+    tracker.radar_calibration.enabled: true
+    tracker.radar_calibration.corrections_file: reports/radar_calibration/corrections.yaml
+    tracker.radar_calibration.apply: *id001
+    tracker.radar_calibration.sigma_scale: 0.75
+    tracker.radar_calibration.clutter_map.enabled: true
+    postfilter.track_classifier.threshold: 0.5
+- name: RS_clf0.5
+  set:
+    tracker.radar_calibration.enabled: true
+    tracker.radar_calibration.corrections_file: reports/radar_calibration/corrections.yaml
+    tracker.radar_calibration.apply: *id001
+    tracker.radar_calibration.sigma_scale: 0.75
+    tracker.radar_calibration.clutter_map.enabled: true
+    selfreport.enabled: true
+    postfilter.track_classifier.threshold: 0.5
+- name: R_clf0.6
+  set:
+    tracker.radar_calibration.enabled: true
+    tracker.radar_calibration.corrections_file: reports/radar_calibration/corrections.yaml
+    tracker.radar_calibration.apply: *id001
+    tracker.radar_calibration.sigma_scale: 0.75
+    tracker.radar_calibration.clutter_map.enabled: true
+    postfilter.track_classifier.threshold: 0.6
+- name: RS_clf0.6
+  set:
+    tracker.radar_calibration.enabled: true
+    tracker.radar_calibration.corrections_file: reports/radar_calibration/corrections.yaml
+    tracker.radar_calibration.apply: *id001
+    tracker.radar_calibration.sigma_scale: 0.75
+    tracker.radar_calibration.clutter_map.enabled: true
+    selfreport.enabled: true
+    postfilter.track_classifier.threshold: 0.6
+- name: R_clf0.7
+  set:
+    tracker.radar_calibration.enabled: true
+    tracker.radar_calibration.corrections_file: reports/radar_calibration/corrections.yaml
+    tracker.radar_calibration.apply: *id001
+    tracker.radar_calibration.sigma_scale: 0.75
+    tracker.radar_calibration.clutter_map.enabled: true
+    postfilter.track_classifier.threshold: 0.7
+- name: RS_clf0.7
+  set:
+    tracker.radar_calibration.enabled: true
+    tracker.radar_calibration.corrections_file: reports/radar_calibration/corrections.yaml
+    tracker.radar_calibration.apply: *id001
+    tracker.radar_calibration.sigma_scale: 0.75
+    tracker.radar_calibration.clutter_map.enabled: true
+    selfreport.enabled: true
+    postfilter.track_classifier.threshold: 0.7
+- name: R_clfoff
+  set:
+    tracker.radar_calibration.enabled: true
+    tracker.radar_calibration.corrections_file: reports/radar_calibration/corrections.yaml
+    tracker.radar_calibration.apply: *id001
+    tracker.radar_calibration.sigma_scale: 0.75
+    tracker.radar_calibration.clutter_map.enabled: true
+    postfilter.track_classifier.enabled: false
+- name: RS_clfoff
+  set:
+    tracker.radar_calibration.enabled: true
+    tracker.radar_calibration.corrections_file: reports/radar_calibration/corrections.yaml
+    tracker.radar_calibration.apply: *id001
+    tracker.radar_calibration.sigma_scale: 0.75
+    tracker.radar_calibration.clutter_map.enabled: true
+    selfreport.enabled: true
+    postfilter.track_classifier.enabled: false
+- name: R_alt200
+  set:
+    tracker.radar_calibration.enabled: true
+    tracker.radar_calibration.corrections_file: reports/radar_calibration/corrections.yaml
+    tracker.radar_calibration.apply: *id001
+    tracker.radar_calibration.sigma_scale: 0.75
+    tracker.radar_calibration.clutter_map.enabled: true
+    postfilter.altitude.max_median_alt_m: 200.0
+- name: RS_alt200
+  set:
+    tracker.radar_calibration.enabled: true
+    tracker.radar_calibration.corrections_file: reports/radar_calibration/corrections.yaml
+    tracker.radar_calibration.apply: *id001
+    tracker.radar_calibration.sigma_scale: 0.75
+    tracker.radar_calibration.clutter_map.enabled: true
+    selfreport.enabled: true
+    postfilter.altitude.max_median_alt_m: 200.0
+- name: R_hits5
+  set:
+    tracker.radar_calibration.enabled: true
+    tracker.radar_calibration.corrections_file: reports/radar_calibration/corrections.yaml
+    tracker.radar_calibration.apply: *id001
+    tracker.radar_calibration.sigma_scale: 0.75
+    tracker.radar_calibration.clutter_map.enabled: true
+    tracker.lifecycle.hits_to_confirm: 5
+- name: RS_hits5
+  set:
+    tracker.radar_calibration.enabled: true
+    tracker.radar_calibration.corrections_file: reports/radar_calibration/corrections.yaml
+    tracker.radar_calibration.apply: *id001
+    tracker.radar_calibration.sigma_scale: 0.75
+    tracker.radar_calibration.clutter_map.enabled: true
+    selfreport.enabled: true
+    tracker.lifecycle.hits_to_confirm: 5
+- name: R_C1
+  set:
+    tracker.radar_calibration.enabled: true
+    tracker.radar_calibration.corrections_file: reports/radar_calibration/corrections.yaml
+    tracker.radar_calibration.apply: *id001
+    tracker.radar_calibration.sigma_scale: 0.75
+    tracker.radar_calibration.clutter_map.enabled: true
+    postfilter.track_classifier.threshold: 0.5
+    tracker.lifecycle.max_coast_s: 2.0
+    postfilter.altitude.max_median_alt_m: 300.0
+- name: RS_C1
+  set:
+    tracker.radar_calibration.enabled: true
+    tracker.radar_calibration.corrections_file: reports/radar_calibration/corrections.yaml
+    tracker.radar_calibration.apply: *id001
+    tracker.radar_calibration.sigma_scale: 0.75
+    tracker.radar_calibration.clutter_map.enabled: true
+    selfreport.enabled: true
+    postfilter.track_classifier.threshold: 0.5
+    tracker.lifecycle.max_coast_s: 2.0
+    postfilter.altitude.max_median_alt_m: 300.0
+- name: R_C2
+  set:
+    tracker.radar_calibration.enabled: true
+    tracker.radar_calibration.corrections_file: reports/radar_calibration/corrections.yaml
+    tracker.radar_calibration.apply: *id001
+    tracker.radar_calibration.sigma_scale: 0.75
+    tracker.radar_calibration.clutter_map.enabled: true
+    postfilter.track_classifier.threshold: 0.6
+    tracker.lifecycle.max_coast_s: 1.0
+    tracker.lifecycle.hits_to_confirm: 5
+    postfilter.altitude.max_median_alt_m: 200.0
+    postfilter.small_track_prune.min_contour_m: 1000.0
+- name: RS_C2
+  set:
+    tracker.radar_calibration.enabled: true
+    tracker.radar_calibration.corrections_file: reports/radar_calibration/corrections.yaml
+    tracker.radar_calibration.apply: *id001
+    tracker.radar_calibration.sigma_scale: 0.75
+    tracker.radar_calibration.clutter_map.enabled: true
+    selfreport.enabled: true
+    postfilter.track_classifier.threshold: 0.6
+    tracker.lifecycle.max_coast_s: 1.0
+    tracker.lifecycle.hits_to_confirm: 5
+    postfilter.altitude.max_median_alt_m: 200.0
+    postfilter.small_track_prune.min_contour_m: 1000.0
+- name: R_P1
+  set:
+    tracker.radar_calibration.enabled: true
+    tracker.radar_calibration.corrections_file: reports/radar_calibration/corrections.yaml
+    tracker.radar_calibration.apply: *id001
+    tracker.radar_calibration.sigma_scale: 0.75
+    tracker.radar_calibration.clutter_map.enabled: true
+    tracker.lifecycle.max_coast_s: 5.0
+- name: RS_P1
+  set:
+    tracker.radar_calibration.enabled: true
+    tracker.radar_calibration.corrections_file: reports/radar_calibration/corrections.yaml
+    tracker.radar_calibration.apply: *id001
+    tracker.radar_calibration.sigma_scale: 0.75
+    tracker.radar_calibration.clutter_map.enabled: true
+    selfreport.enabled: true
+    tracker.lifecycle.max_coast_s: 5.0
+- name: R_P2
+  set:
+    tracker.radar_calibration.enabled: true
+    tracker.radar_calibration.corrections_file: reports/radar_calibration/corrections.yaml
+    tracker.radar_calibration.apply: *id001
+    tracker.radar_calibration.sigma_scale: 0.75
+    tracker.radar_calibration.clutter_map.enabled: true
+    tracker.lifecycle.max_coast_s: 5.0
+    postfilter.track_classifier.enabled: false
+- name: RS_P2
+  set:
+    tracker.radar_calibration.enabled: true
+    tracker.radar_calibration.corrections_file: reports/radar_calibration/corrections.yaml
+    tracker.radar_calibration.apply: *id001
+    tracker.radar_calibration.sigma_scale: 0.75
+    tracker.radar_calibration.clutter_map.enabled: true
+    selfreport.enabled: true
+    tracker.lifecycle.max_coast_s: 5.0
+    postfilter.track_classifier.enabled: false
