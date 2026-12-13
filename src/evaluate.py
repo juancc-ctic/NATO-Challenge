@@ -63,7 +63,7 @@ def _match_positions(
 def gospa(
     track_positions: np.ndarray,
     gt_positions: np.ndarray,
-    c: float = 100.0,
+    c: float = 50.0,
     p: float = 2.0,
 ) -> tuple[float, list[tuple[int, int, float]]]:
     """[evaluación] Calcula GOSPA (alpha=2) y los pares emparejados.
@@ -245,7 +245,7 @@ def evaluate(
     con GT se evalúa, aunque no tenga tracks.
     """
     evaluation_cfg = _subcfg(cfg, "evaluation")
-    c = float(evaluation_cfg.get("gospa_c_m", 100.0))
+    c = float(evaluation_cfg.get("gospa_c_m", 50.0))
     p = float(evaluation_cfg.get("gospa_p", 2.0))
     match_distance = float(evaluation_cfg.get("match_distance_m", 50.0))
     groups: list[dict[str, Any]] = []
