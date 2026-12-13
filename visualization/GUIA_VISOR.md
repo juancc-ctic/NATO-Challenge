@@ -47,6 +47,7 @@ Desplegable con todas las iteraciones de la carpeta de datos (test y eval). Al c
 ### 3.2 Sensores y drones
 - Listas con casillas y atajos *todos / ninguno*. Con tracks cargados los sensores **arrancan desmarcados** (si no, la escena va lenta); actívalos según lo que quieras mirar.
 - Un color por sensor. Radar, cámara, acústico, RF, cyber y fusión se distinguen en la leyenda.
+- La leyenda de clases usa la clase normalizada (`map_class`): las variantes de un mismo tipo se agrupan y `Unknown` queda en gris.
 - Sensores **solo de rumbo** (cámara, acústico, RF pasivo): no dan distancia; se dibuja un rayo desde el sensor y un punto a una distancia configurable.
 - Sensores sin posición válida (placeholders `(0,0)`) no se dibujan.
 - Los drones reales (GT, `DroneTag_*`) aparecen como línea continua con un marcador en su posición actual.

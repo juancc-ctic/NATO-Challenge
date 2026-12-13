@@ -85,6 +85,7 @@ python scripts/compare_report.py --tracks-b otro/tracks.parquet
 ## Funcionalidades
 
 - Gráfico 3D en coordenadas locales ENU (Este/Norte en metros, origen en el sensor NYTF).
+- La leyenda de clases usa la clase normalizada (`map_class`): agrupa variantes como `Fixed Wing`/`FixedWing` en `Fixed Wing UAS` y deja `Unknown` en gris.
 - Un color por sensor; la confianza se codifica de dos formas a elegir:
   - Color por sensor con intensidad proporcional a la confianza (apagado = baja, vivo = alta).
   - Escala global rojo→verde con un símbolo distinto por sensor y barra de color.

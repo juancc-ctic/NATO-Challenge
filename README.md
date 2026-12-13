@@ -1,6 +1,6 @@
 # NATO C-UAS Data Challenge
 
-El ETL está en la raíz de este repo: `src/`, `config.yaml`, `requirements.txt`, `.venv`, `data/`, `reports/` y `out/`. El visor 3D está en `visualization/`.
+El ETL está en la raíz de este repo: `src/`, `config.yaml`, `requirements.txt`, `pyproject.toml`, `tests/`, `.venv`, `data/`, `reports/` y `out/`. El visor 3D está en `visualization/`.
 
 ## Pipeline de extremo a extremo
 
@@ -123,6 +123,15 @@ source .venv/bin/activate
 uv pip install -r requirements.txt
 ```
 
+## Tests
+
+```bash
+uv pip install -e ".[dev]"
+pytest
+```
+
+Los tests cubren evaluación, entrega, guardias del tracker y rutas de configuración; no necesitan los datos del reto. CI (`.github/workflows/ci.yml`) ejecuta `compileall` y `pytest` en cada push/PR.
+
 ## Rehacer la base de datos
 
 ```bash
@@ -168,7 +177,7 @@ Los otros 6 ficheros de `out/` son de `test` y **no se suben**: son solo para pr
 Notas de la plantilla oficial:
 
 - El `unix_timestamp` de las plantillas viene en **segundos**, no en ms como dice el README del concurso. Se copia tal cual porque la regla es no modificarlo; la clave fiable es `timestamp` ISO 8601.
-- La `altitude_m` de la entrega es la altura elipsoidal WGS84 (origen ENU + `u`). El radar deja algunos puntos bajo tierra (en `eval`, `Dataset II` llegaba a -26 m, 3 % de sus filas), así que `submission.min_altitude_m: 65` recorta al suelo del sitio (GT mínimo ~64 m). En `test` no cambia el GOSPA (68.515 → 68.511): esos puntos ya no están cerca de ningún GT; un techo de 400 m sí empeora (S4 vuela hasta 448 m).
+- La `altitude_m` de la entrega es la altura elipsoidal WGS84 (origen ENU + `u`). El radar deja algunos puntos bajo tierra (en `eval`, `Dataset II` llegaba a -26 m, 3 % de sus filas), así que `submission.min_altitude_m: 65` recorta al suelo del sitio (GT mínimo ~64 m). En `test` el efecto en GOSPA es despreciable (68.515 → 68.511 al evaluar el Excel): esos puntos ya no están cerca de ningún GT; un techo de 400 m sí empeora (S4 vuela hasta 448 m).
 - Sin clasificador: `classification`, `identity` y metadatos quedan en `Unknown` y `classification_confidence=0.0`; eso da 0 en el 60 % de la nota que no es tracking. El leaderboard publica el score combinado, así que no esperes ver solo el tracking. Con `classify`, la clasificación deja de ser `Unknown` en los tracks con ventana cinemática suficiente.
 
 `submit` mezcla sidecars opcionales por track si existen en `reports/`: `classification.parquet`, `identification.parquet` y `metadata.parquet`, con claves `split_group` y `track_id`. Si un sidecar no existe o está vacío, deja `Unknown` y continúa; no hay que tocar `classify.py`, `identify.py` ni `metadata.py`. `classify` escribe `classification.parquet`; `identification` y `metadata` siguen pendientes. El tracker no aporta clasificación final: deja `classification`/`identity` en `Unknown` y solo exporta pistas de trazabilidad (`sensor_class_hint`, `sensor_serial_hint`), que `submit` no usa. El `track_id` de salida es un UUID5 determinista por track y los seriales se ajustan a los valores admitidos por la plantilla.
@@ -284,7 +293,7 @@ GOSPA sobre la rejilla oficial completa (no comparable con la tabla de **Probado
 
 | Variante (LOIO) | GOSPA c=50 | Recall | Falsos/ts |
 |---|---:|---:|---:|
-| Baseline | 72.84 | 0.109 | 0.560 |
+| Baseline sin calibración (config anterior) | 72.84 | 0.109 | 0.560 |
 | Salida vacía | 69.46 | 0 | 0 |
 | Horizontal + vertical | 69.84 | 0.151 | 0.386 |
 | + σ por sensor ×0.75 | 69.14 | 0.154 | 0.351 |
@@ -471,7 +480,7 @@ Está en `src/postfilter.py` y se configura en el grupo top-level `postfilter:` 
 
 El clasificador se entrena en `test` con tracks etiquetados como reales si se acercan al GT al menos un 20 % de su vida, y como falsos si no. La validación es `leave-one-split_group-out`. El modelo final se entrena con todo `test` y se aplica a `eval`.
 
-Umbral 0.3: GOSPA 78.97 → **78.85** (CV), recall igual, falsos 0.622 → **0.603**, IDs 63 → **54**, tracks 420 → **308**. En `test` con el modelo final y sin velocidad reportada el valor era 78.86; con el baseline actual era 77.19 (evaluador anterior); en rejilla completa el umbral 0.3 queda en 72.84 y 0.8 en 70.71, ambos dentro de muestra. El 78.85 es la estimación histórica por CV. El clasificador no arregla los tracks que faltan: solo limpia falsos e IDs.
+Umbral 0.3: GOSPA 78.97 → **78.85** (CV), recall igual, falsos 0.622 → **0.603**, IDs 63 → **54**, tracks 420 → **308**. En `test` con el modelo final y sin velocidad reportada el valor era 78.86; con el baseline histórico era 77.19 (evaluador anterior); en rejilla completa el umbral 0.3 queda en 72.84 y 0.8 en 70.71, ambos dentro de muestra. El 78.85 es la estimación histórica por CV. El clasificador no arregla los tracks que faltan: solo limpia falsos e IDs.
 
 El orden importa: cada paso recibe la salida del anterior. El relleno de huecos no sustituye al remuestreo: el remuestreo predice con `F`, mientras que `fill_gaps` interpola observaciones. El suavizado y el filtro de plausibilidad son opcionales porque pueden sesgar o eliminar tracks reales; se activan solo tras validarlos en test. En el baseline, el orden es `tube_merge` → `stitch_fragments` → `small_track_prune` → `altitude` → `track_classifier`: `tube_merge` deja los tracks limpios para el stitching; `stitch_fragments` mantiene la identidad; `small_track_prune` elimina fragmentos cortos y aislados; `altitude` elimina los tracks que no suben de 15 m o pasan de 500 m; `track_classifier` va al final (hoy desactivado). Una mejora futura es un suavizado RTS sobre el estado completo, que necesita guardar velocidad y covarianzas de predicción.
 
@@ -621,7 +630,7 @@ GOSPA de esta tabla con el evaluador anterior (solo instantes con tracks): compa
 | Postfiltro `altitude` baja (mediana |u| < 15 m) | 77.62 | 0.148 | 0.561 | mantener: 0 reales fuera, 2 tracks de eval |
 | Postfiltro `small_track_prune` (contorno <500 m, vecino ≥1000 m a ≤100 m) | 77.19 | 0.149 | 0.534 | mantener: IDs 51→40; media −0.43 m; S2 +0.26 m |
 | Stitch con `max_predicted_jump_m=50` | 77.62 | 0.148 | 0.561 | mantener: IDs 52→51; GOSPA igual |
-| **Baseline actual con los tres pasos** | **77.19** | **0.149** | **0.534** | **baseline actual; IDs 40; test 133 tracks** |
+| **Baseline histórico con los tres pasos (evaluador anterior)** | **77.19** | **0.149** | **0.534** | **IDs 40; test 133 tracks; sustituido por 68.52 en rejilla completa** |
 | Postfiltro combinado `fill_gaps` + `moving_average` + `plausibility` + `tube_merge` | 78.84 | 0.110 | 0.627 | no adoptar: baja recall |
 
 El rerun controlado de la calibración MAD con el tracker actual da 88.84, no el 88.23 histórico; aquel artefacto era anterior al commit `479bfab`. Evidencia en `reports/sigma_mad_vs_labels/`.
@@ -670,6 +679,7 @@ Probado y revertido: `merge_distance` 15/25/50, `hits_to_confirm` 2/4, `chi2_gat
 ### Estado actual
 
 - **Hecho**: diagnóstico reproducible, dedup natural, filtro de velocidad >90 m/s, `status` en rejilla, calibración de movimiento/gating, no emitir `tentative`, `max_coast_s` e iniciación multisensor temporal. Prefiltro configurable por clase, sensor, confianza y altitud.
+- **Hecho**: tests unitarios con `pytest` y CI; `submit` escribe `out/MANIFEST.json` con hash de cada Excel.
 - **Baseline actual**: **68.52** a `c=50` sobre la rejilla completa de `test` (Excel vacío 69.46; config anterior 72.84): calibración radar por sensor (LOIO) + mapa de clutter, tracks cyber/RF por serial, `max_coast_s=2`, prefiltro `drop_class_norm: [Unknown]` + `min_det_conf: 0.9` + `drop_sensor_types: [cyber]` (cyber entra solo por los tracks propios) y postfiltro `tube_merge` + `stitch_fragments` + `small_track_prune` + `altitude`. Recall 0.150, falsos/ts 0.30; bate al vacío en 4/6 iteraciones (no `S3:I3` ni `S3:I1`).
 - **`track_classifier`** desactivado: validado leave-one-out (`scripts/fit_track_classifier_loo.py`) da 68.47 a umbral 0.7 frente a 68.52 sin él; el 67.84 dentro de muestra era optimista.
 - **Clasificación**: integrada como sidecar (`classify`), sin tocar el tracker congelado. Accuracy por track en `test` 0.627 in-sample (sin altitud); la referencia honesta es LOFO 0.909. Pendiente mejorar el recall (>0.75).
@@ -777,7 +787,7 @@ La calibración de `σ` usa `test` (único GT) y no se ajusta con GOSPA; sin pre
 
 ## TODO
 
-Hecho: auditoría, diagnóstico reproducible, README sincronizado, `evaluation.gospa_c_m=50`, dedup natural, filtro de velocidad, `status` en la rejilla, calibración de movimiento/gating, ciclo de vida e iniciación multisensor. Pendiente:
+Hecho: auditoría, diagnóstico reproducible, README sincronizado, `evaluation.gospa_c_m=50`, dedup natural, filtro de velocidad, `status` en la rejilla, calibración de movimiento/gating, ciclo de vida, iniciación multisensor, tests unitarios y CI. Pendiente:
 
 - **Sondear el leaderboard como oráculo de la métrica.** La documentación oficial solo dice "GOSPA" (peso 0.4), sin `c`, `p`, rejilla ni cómo pasa a nota, y con 68.5 frente a 69.5 del vacío en `test` no se explica que otros equipos estén cerca del máximo. Como se puede subir varias veces y cuenta la mejor nota por dataset, se suben ficheros de sondeo y se lee la respuesta. Ya generados en `out/` (no versionado): `1_config_actual/`, `2_solo_cyber_rf/` (solo tracks autorreportados por serial, sin EKF: `prefilter.keep_sensor_ids: [NONE]`) y `3_vacio/` (además `selfreport.enabled: false`); en `test` dan 68.52, 69.05 y 69.46. Se sube un fichero cada vez, esperando a que pase a su carpeta con fecha. Para aislar la métrica, los tres sobre el mismo dataset, mejor `Dataset II` (`scenario_2_iteration_1.xlsx`), donde más difieren (7 619, 1 144 y 0 filas con track). Lectura: si el vacío no saca ~0, la nota no castiga los GT perdidos; si solo cyber/RF gana, premia la precisión de lo emitido y conviene entregar pocas filas muy fiables; si gana la actual, seguir por cobertura.
 - Reducir los tracks fantasma largos de radar con clase dron (domina `S3:I3`); quitar sensores no ayuda (barrido de sensores), toca confirmación/asociación.
@@ -798,5 +808,5 @@ Hecho: auditoría, diagnóstico reproducible, README sincronizado, `evaluation.g
 - **Hecho**: clasificación integrada (`classify` → `reports/classification.parquet`), con modelo cinemático persistido y sidecar consumido por `submit`. Queda subir el recall de clasificación por track (>0.75).
 - Resolver identificación y metadatos: decidir amigo/enemigo por serial y rellenar la ficha técnica (modelo, protocolo, banda).
 - `det_conf` ya filtra en el prefiltro; queda conectarlo al coste de asociación o al peso de `R`, y `class_conf` al voto de clasificación.
-- Añadir tests automáticos con pytest.
+- Ampliar los tests a un pipeline sintético ETL → track → evaluate y mantener el CI verde.
 - Crear el documento compartido (p. ej. Drive) con brainstorming de familias de modelos por tarea, incluyendo **prefiltro**, **postfiltro**, **feature engineering**, reglas analíticas, **modelos**, reducción/filtrado, zoo de candidatos, **SOTA** e ideas a mantener/descartar.
