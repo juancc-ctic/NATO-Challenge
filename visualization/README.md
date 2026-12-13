@@ -12,6 +12,11 @@ python app.py --data /ruta/csv --port 8050
 
 Abrir http://127.0.0.1:8050
 
+### Capturas
+
+<img src="screenshots/test_s1i1.png" alt="Visor con tracks y comparación en test:S1:I1" width="420">
+<img src="screenshots/eval_valid.png" alt="Visor en una iteración de eval sin GT" width="420">
+
 ### Con el tracker: trayectoria estimada frente a la real
 
 Tras `python -m src.cli etl`, `track` (y opcionalmente `labels`) en la raíz del repo:

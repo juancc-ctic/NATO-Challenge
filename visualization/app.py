@@ -32,6 +32,7 @@ from plotly.subplots import make_subplots
 import submission_layer as SUBL
 import tracks_layer as TL
 from data_loader import _read_drone, _read_sensor, bearing_rays, build_dataset, load_dataset, load_iteration
+from src.classify import map_class
 
 # --------------------------------------------------------------------------- #
 # Configuración visual
@@ -130,7 +131,7 @@ def _load_layer():
         LAYER = None
         return
     inferred = TL.infer_split_group(ITERATION_DIR) if ITERATION_DIR else None
-    group = inferred or (args.split_group if ITERATION_DIR == args.iteration else None)
+    group = inferred or args.split_group
     if not group:
         print("Aviso: no se pudo deducir --split-group; no se cargan tracks ni etiquetas.")
         LAYER = None
@@ -196,7 +197,13 @@ def _refresh_globals():
     T0 = DS.t0
     DURATION = max(1, int((DS.t1 - DS.t0).total_seconds()))
 
-    ALL_CLASSES = sorted({str(c) for s in DS.sensors.values() for c in s.df["cls"].dropna().unique()})
+    for s in DS.sensors.values():
+        s.df["cls_norm"] = [
+            map_class(str(cls), [str(sub)] if str(sub) not in ("", "nan", "None") else [], str(cls))[0]
+            for cls, sub in zip(s.df["cls"], s.df["subcls"])
+        ]
+
+    ALL_CLASSES = sorted({str(c) for s in DS.sensors.values() for c in s.df["cls_norm"].dropna().unique()})
     CLASS_COLORS = {}
     _c_idx = 0
     for _c in ALL_CLASSES:
@@ -271,9 +278,12 @@ def _load_sub():
 def _load_all(iteration_dir=None):
     """(Re)carga todo para una iteración: sensores, drones, tracks, etiquetas y Excel."""
     global DS, ITERATION_DIR
+    if iteration_dir is not None and not os.path.isdir(iteration_dir):
+        raise FileNotFoundError(f"No existe la iteración: {iteration_dir}")
+    new_ds = load_iteration(iteration_dir) if iteration_dir is not None else DS
+    DS = new_ds
     if iteration_dir is not None:
         ITERATION_DIR = iteration_dir
-        DS = load_iteration(ITERATION_DIR)
     _refresh_globals()
     _load_layer()
     _load_sub()
@@ -359,7 +369,7 @@ def build_figure(t_now, sensors_on, drones_on, opts, color_mode, min_conf, ray_l
             # Color por sensor: una traza por sensor, en su color (el mismo de la lista y del mini-mapa).
             parts.setdefault(s.key, []).append((s, d))
         else:
-            for cls_name, d_cls in d.groupby("cls", sort=False):
+            for cls_name, d_cls in d.groupby("cls_norm", sort=False):
                 parts.setdefault(str(cls_name), []).append((s, d_cls))
 
     for cls_name in sorted(parts):
@@ -1470,6 +1480,7 @@ def _apply_uploaded_tracks(contents, filename):
 
 
 @app.callback(
+    Output("iteration", "value", allow_duplicate=True),
     Output("sensors-wrap", "children"), Output("drones-wrap", "children"),
     Output("time", "max", allow_duplicate=True), Output("time", "marks", allow_duplicate=True),
     Output("time", "value", allow_duplicate=True), Output("date-range", "children", allow_duplicate=True),
@@ -1487,18 +1498,26 @@ def _on_iteration(iteration_dir, upload_contents, upload_filename, version):
     if ctx.triggered_id == "upload-tracks":
         status = _apply_uploaded_tracks(upload_contents, upload_filename)
         st = _tracker_state()
-        return (no_update, no_update, no_update, no_update, no_update, no_update,
+        return (no_update, no_update, no_update, no_update, no_update, no_update, no_update,
                 st["group"], st["opts"], st["value"], st["runs"], st["run"], st["run_style"],
                 _bottom_style(), _summary_children(), _sub_children(), (version or 0) + 1,
                 no_update, no_update, status)
     if not iteration_dir or iteration_dir == ITERATION_DIR:
-        return (no_update,) * 19
-    _load_all(iteration_dir)
+        return (no_update,) * 20
+    previous_dir = ITERATION_DIR
+    try:
+        _load_all(iteration_dir)
+    except Exception as exc:  # una iteración rota no debe dejar el selector desincronizado
+        try:
+            _load_all(previous_dir)
+        except Exception:
+            pass
+        return (previous_dir,) + (no_update,) * 18 + (f"No se pudo cargar la iteración: {exc}",)
     st = _tracker_state()
     date_txt = f"{T0:%d/%m/%Y} · {DS.t0:%H:%M:%S}–{DS.t1:%H:%M:%S} UTC"
     # Se devuelven las listas enteras (no solo sus opciones): Dash dejaba sin nombre las opciones
     # nuevas con etiquetas compuestas, y solo se veían las de sensores comunes a ambas iteraciones.
-    return (_sensors_block(), _drones_checklist(),
+    return (iteration_dir, _sensors_block(), _drones_checklist(),
             DURATION, _get_marks(), DURATION, date_txt,
             st["group"], st["opts"], st["value"], st["runs"], st["run"], st["run_style"],
             _bottom_style(), _summary_children(), _sub_children(), (version or 0) + 1, "", _orphan_children(), "")

@@ -46,9 +46,12 @@ def find_submission(iteration_dir: str, sub_dir: str | None) -> str | None:
 
 
 def _read_excel_cached(path: str) -> pd.DataFrame:
-    """Leer el Excel tarda ~13 s; se cachea en Parquet (se invalida si cambia el fichero)."""
-    st = os.stat(path)
-    key = hashlib.sha1(f"{os.path.abspath(path)}|{st.st_mtime_ns}|{st.st_size}".encode()).hexdigest()[:16]
+    """Leer el Excel tarda ~13 s; se cachea en Parquet (se invalida si cambia el contenido)."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    key = digest.hexdigest()[:16]
     cache = CACHE_DIR / f"{key}.parquet"
     if cache.exists():
         return pd.read_parquet(cache)

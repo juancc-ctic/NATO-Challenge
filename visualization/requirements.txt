@@ -1,8 +1,9 @@
-dash>=2.14
-plotly>=5.18
-pandas>=2.0
-numpy>=1.24
+dash==4.5.2
+plotly==7.2.0
+pandas==3.1.1
+numpy==2.4.6
 # Para tracks y comparación con el GT (importa src/compare.py y src/evaluate.py)
-scipy>=1.11
-pyarrow>=14
-PyYAML>=6
+scipy==1.17.1
+pyarrow==26.0.1
+PyYAML==6.0.4
+openpyxl==3.1.5
