@@ -486,7 +486,6 @@ def _make_pipeline(cfg: ClassifierConfig) -> Pipeline:
     if cfg.model_name == "logreg":
         clf = LogisticRegression(
             C=cfg.logreg_c,
-            penalty="l2",
             solver="lbfgs",
             max_iter=2000,
             random_state=42,
