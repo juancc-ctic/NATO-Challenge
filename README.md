@@ -14,7 +14,7 @@ flowchart LR
         INV["Inventario<br/>Scenario/Iteration · split_group"]
         NORM["Normalización<br/>tiempo · sensor · coords · clase · serial · metadatos"]
         ENU["Sistema ENU<br/>origen = mediana de sensores<br/>WGS84 → ECEF → ENU"]
-        DEDUP["Dedup SHA1<br/>Parquet · origins.json"]
+        DEDUP["Dedup natural<br/>Parquet · origins.json"]
         INT["Interim<br/>detections · GT · friends"]
     end
     subgraph TRACKING["Tracking"]
@@ -76,6 +76,8 @@ data/raw/eval/  <- copia de Evaluation datasets
 
 `data/raw/` y `data/interim/` están ignorados por git; solo se versiona `data/README.md`.
 
+Documentación oficial del reto: [GroundTruth](README/README_GroundTruth.pdf), [Sensor](README/README_Sensor.pdf) y [SubmissionTemplate](README/README_SubmissionTemplate.pdf).
+
 ## Convención de coordenadas
 
 Hay dos sistemas y no se deben mezclar:
@@ -127,7 +129,7 @@ uv pip install -r requirements.txt
 python -m src.cli all
 ```
 
-Equivale a ejecutar, en orden:
+Ejecuta, en orden:
 
 ```bash
 python -m src.cli inventory # reports/inventory.csv y resumen
@@ -137,8 +139,14 @@ python -m src.cli check     # valida plantillas Excel
 python -m src.cli track     # tracks EKF en reports/tracks.parquet
 python -m src.cli evaluate  # métricas de tracking en reports/
 python -m src.cli classify  # reports/classification.parquet (tipo de ala por track)
-python scripts/diagnose_tracking.py  # diagnóstico GOSPA c=50/c=100, cobertura y duplicados
 python -m src.cli submit    # Excel en out/ (9 iteraciones; solo 3 de eval se suben)
+```
+
+`diagnose_tracking.py` y `labels` son pasos aparte, no forman parte de `all`:
+
+```bash
+python scripts/diagnose_tracking.py  # diagnóstico GOSPA c=50/c=100, cobertura y duplicados
+python -m src.cli labels            # data/interim/detection_labels.parquet
 ```
 
 `submit` usa los tracks reales de `reports/tracks.parquet`; no hay datos mock. La clasificación sale del sidecar `reports/classification.parquet` que genera `classify`. Los campos aún no implementados (identidad, modelo, protocolo y banda) salen como `Unknown` hasta que exista su sidecar.
@@ -396,7 +404,7 @@ Se usa la forma de Joseph para mantener $P$ simétrica y definida positiva.
 
 - `tentative`: track nuevo; no se emite. Pasa a `confirmed` al acumular `hits_to_confirm` (3) o `hits_to_confirm_unknown` (5) si nació de una detección `Unknown`.
 - `confirmed`: se actualiza con detección; si no hay detección pasa a `coast`.
-- `coast`: solo predice; se elimina si supera `max_coast_s` (3 s). Se emite mientras viva.
+- `coast`: solo predice; se elimina si supera `max_coast_s` (2 s). Se emite mientras viva.
 - Detección sin asignar con posición y corroboración multisensor (`initiation_min_sensors=2`) dentro de `initiation_window_s` (0.25 s) y `initiation_distance_m` (30 m): crea un `tentative`.
 - Si `initiate_from_drone_only` está activo, solo inicia con clase de dron.
 - Tracks duplicados dentro de `merge_distance_m` (100 m) se fusionan.
@@ -575,7 +583,7 @@ La métrica `c=50` es la principal. El baseline a `c=100` queda solo como refere
 - Cobertura GT→detección de posición: 16–39 % a ≤50 m y 28–54 % a ≤100 m; precisión de detección a ≤50 m: 1–14 %. El detalle por grupo está en `reports/tracking_diagnostics.csv`.
 - Cardinalidad: el 95 % del GOSPA es penalización por GT no detectado y tracks falsos; solo el 5 % es error de localización. El 72 % de los tracks no se acerca nunca a ≤50 m de un GT; el 28 % sí.
 - Solo-azimut: 0–88 % del GT tiene un bearing a ≤5°, pero solo 0–5 % tiene ≥2 sensores; la triangulación simultánea no es viable.
-- Tracks: 183 tracks en total (133 en `test`), mediana de vida 10 s; ~99.9 % `coast` y ~0.1 % `confirmed`; no se emiten `tentative`.
+- Tracks: 317 tracks en total (193 en `test`, 124 en `eval`), mediana de vida 10 s; ~99.9 % `coast` y ~0.1 % `confirmed`; no se emiten `tentative`. La cifra vigente está en `reports/tracking_diagnostics.csv`.
 - Líneas verticales: no son sensores direccionales. Son saltos de altitud del radar. Sin prefiltro había 290 tracks con saltos >20 m en 100 ms y 245 de los 275 saltos >50 m eran radar; con el prefiltro actual bajan a 77 tracks y 49 saltos >50 m. El radar tiene 19 % de `|u|>200 m` y máximos >11 km. Los solo-azimut no tocan `u`.
 - Líneas radiales: sí vienen de los sensores direccionales (cámara/acústico/RF). El 40 % de los tracks está a <2° de un sensor solo-azimut; en tracks largos y fantasma sube al 63 % a <5°. Al no observar rango, el track se desliza sobre la visual del sensor.
 - Duplicados: 65 196 copias extra detectadas; el ETL ya las reduce a 161.
@@ -627,7 +635,7 @@ Probado y revertido: `merge_distance` 15/25/50, `hits_to_confirm` 2/4, `chi2_gat
 - `fusion` se excluye siempre del tracker (`is_test_only`).
 - 87 filas `cyber` de `eval:Dataset_II:S2:I1` no traen `u`; se actualizan en 2D y `u` se propaga con covarianza grande.
 - `σ_az` es un default por tipo, no una medida del sensor; se calibró con las detecciones etiquetadas.
-- El baseline no modela sesgo de sensor ni correlación entre sensores; la calibración radar por sensor existe pero está desactivada por defecto.
+- El baseline aplica calibración radar por sensor (LOIO) y mapa de clutter; no modela correlación entre sensores.
 - **Iniciación**: 2 sensores dentro de 0.25 s y 30 m; los `Unknown` necesitan 5 hits para confirmar. Corregido.
 - **Merge**: `merge_distance_m=100` puede fusionar drones reales. En S3:I1 el 52 % de los timestamps tiene dos GT a menos de 100 m; aun así, 100 da mejor GOSPA que 15/25/50.
 - **Evaluación**: no se emiten `tentative`; `coast` se emite hasta `max_coast_s=2`. `_positions` usa `nan_to_num(u=0)`.
@@ -643,12 +651,12 @@ Probado y revertido: `merge_distance` 15/25/50, `hits_to_confirm` 2/4, `chi2_gat
 - **Métrica principal**: `GOSPA(c=50 m, p=2)`; `c=100` solo como referencia histórica.
 - **README = fuente única de verdad**: lo obsoleto se borra o reescribe; el histórico vive en git.
 - **Un cambio cada vez**, validación en folds de `test`.
-- Estado 3D CV; no se emiten `tentative`; `coast` hasta 3 s.
+- Estado 3D CV; no se emiten `tentative`; `coast` hasta `max_coast_s=2`.
 - Prefiltro `range` a 5 km más `drop_class_norm: [Unknown]`, `min_det_conf: 0.9` y `drop_sensor_types: [cyber]`; ETL con dedup natural y filtro de velocidad >90 m/s.
 - Iniciación con 2 sensores en 0.25 s y 30 m; `Unknown` requiere 5 hits.
 - `σ_az` calibrado con labels; `q`, gating y `merge_distance` ya están probados.
 - Solo-azimut probado y descartado como mejora; flag `initiate_from_bearing` desactivado.
-- Postfiltro `tube_merge` + `stitch_fragments` activo; geometría desactivada en el baseline.
+- Postfiltro activo `[tube_merge, stitch_fragments, small_track_prune, altitude]`; `track_classifier` desactivado y geometría desactivada en el baseline.
 
 ### Referencias
 
@@ -657,14 +665,14 @@ Probado y revertido: `merge_distance` 15/25/50, `hits_to_confirm` 2/4, `chi2_gat
 - Bar-Shalom, Y., Li, X.-R., & Kirubarajan, T. (2001). *Estimation with Applications to Tracking and Navigation*. Wiley. Cap. 6: modelo de velocidad constante y ruido de proceso.
 - Blackman, S. S., & Popoli, R. (1999). *Design and Analysis of Modern Tracking Systems*. Artech House. Cap. 6: filtros y asociación.
 - Särkkä, S. (2013). *Bayesian Filtering and Smoothing*. Cambridge University Press. Cap. 4: discretización del modelo CV; cap. 9: suavizado RTS.
-- ResearchGate. *Single-target state estimation using Kalman filter and RTS smoother*. https://www.researchgate.net/figure/Single-target-state-estimation-using-Kalman-filter-and-RTS-smoother_fig4_320182941
+- Rauch, H. E., Tung, F., & Striebel, C. T. (1965). Maximum likelihood estimates of linear dynamic systems. *AIAA Journal*, 3(8), 1445–1450.
 
 ### Estado actual
 
 - **Hecho**: diagnóstico reproducible, dedup natural, filtro de velocidad >90 m/s, `status` en rejilla, calibración de movimiento/gating, no emitir `tentative`, `max_coast_s` e iniciación multisensor temporal. Prefiltro configurable por clase, sensor, confianza y altitud.
 - **Baseline actual**: **68.52** a `c=50` sobre la rejilla completa de `test` (Excel vacío 69.46; config anterior 72.84): calibración radar por sensor (LOIO) + mapa de clutter, tracks cyber/RF por serial, `max_coast_s=2`, prefiltro `drop_class_norm: [Unknown]` + `min_det_conf: 0.9` + `drop_sensor_types: [cyber]` (cyber entra solo por los tracks propios) y postfiltro `tube_merge` + `stitch_fragments` + `small_track_prune` + `altitude`. Recall 0.150, falsos/ts 0.30; bate al vacío en 4/6 iteraciones (no `S3:I3` ni `S3:I1`).
 - **`track_classifier`** desactivado: validado leave-one-out (`scripts/fit_track_classifier_loo.py`) da 68.47 a umbral 0.7 frente a 68.52 sin él; el 67.84 dentro de muestra era optimista.
-- **Clasificación**: integrada como sidecar (`classify`), sin tocar el tracker congelado. Accuracy por track en `test` 0.627 (sin altitud); pendiente mejorar el recall (>0.75).
+- **Clasificación**: integrada como sidecar (`classify`), sin tocar el tracker congelado. Accuracy por track en `test` 0.627 in-sample (sin altitud); la referencia honesta es LOFO 0.909. Pendiente mejorar el recall (>0.75).
 - **Probado y no adoptado** (ramas `claude/exp-*`): triangulación de bearings (sin efecto), tracker RFS TOMB/P (69.40, casi no emite), emisión por fila/instante LOO (no bate al vacío).
 - **Pendiente**: `S3:I3` (falsos de radar), sondear el leaderboard (ver [TODO](#todo)) y congelar para `eval`. Solo-azimut ya está probado y descartado como mejora; sus actualizaciones siguen generando líneas radiales.
 
@@ -687,7 +695,7 @@ El tracker no asigna clase final y deja `classification=Unknown`; solo exporta `
 
 `classify` entrena el modelo final, lo guarda en `models/wing_classifier.joblib`, extrae las mismas ventanas cinemáticas de 30 s por `(split_group, track_id)` desde `(n,e,u,ts_ms)` y escribe `reports/classification.parquet` con `split_group`, `track_id`, `classification`, `classification_confidence` (y `n_windows`/`p_fw` para auditar). Los tracks sin tramo aéreo suficiente (<12 s o <5 puntos) quedan en `Unknown`/0.0. `submit` mezcla el sidecar sin cambios.
 
-En `test`, comparando con el GT a ≤50 m: 67 tracks con verdad, accuracy 0.627 (recall Fixed 0.595, Rotary 0.667) sin altitud; con altitud sube a 0.716 pero no se usa por el sesgo de `eval`. El modelo está integrado y entrega clase de ala, pero el recall aún queda por debajo del objetivo (>0.75) y no hay clases fuera de ala fija/rotatoria.
+En `test`, comparando con el GT a ≤50 m: 67 tracks con verdad, accuracy 0.627 in-sample (recall Fixed 0.595, Rotary 0.667) sin altitud; con altitud sube a 0.716 pero no se usa por el sesgo de `eval`. La referencia honesta es LOFO a nivel de vuelo (0.909); el 0.627 no sirve para comparar modelos. El modelo está integrado y entrega clase de ala, pero el recall aún queda por debajo del objetivo (>0.75) y no hay clases fuera de ala fija/rotatoria.
 
 ```bash
 python -m src.cli classify                  # entrena y escribe reports/classification.parquet
@@ -720,7 +728,7 @@ No hay umbrales mínimos para las métricas que debamos superar, pero los siguie
 | Área | Métrica oficial | Peso | Rango típico | Objetivo interno | Baseline actual |
 |---|---|---:|---|---|---|
 | Tracking | GOSPA ($c=50$ m, $p=2$) | 0.4 | 20–100 m | < 50 m | 63.9–74.2 m (media 68.5; vacío 69.5) |
-| Clasificación (ala) | Recall | 0.2 | 0.60–0.90 | > 0.75 | 0.627 (test, por track) |
+| Clasificación (ala) | Recall | 0.2 | 0.60–0.90 | > 0.75 | 0.627 (test, in-sample; LOFO 0.909) |
 | Identificación | Recall | 0.1 | 0.50–0.90 | > 0.70 | pendiente |
 | Fusión | Acierto de metadatos | 0.3 | 0.50–0.80 | > 0.70 | pendiente |
 

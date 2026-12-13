@@ -1,6 +1,6 @@
 # Base de datos interim
 
-Generada por `python -m src.cli all` desde `/opt/NATO-Challenge/`. Los CSV originales se copian en `data/raw/{test,eval}` y no se modifican.
+Generada por `python -m src.cli all` desde la raíz del repo. Los CSV originales se copian en `data/raw/{test,eval}` y no se modifican.
 
 ## Cómo se crea
 
@@ -38,7 +38,7 @@ Orden: `discover_iterations` → `build_*` (detecciones, ground truth y amigos) 
 | Check | Valida la cabecera de 19 columnas y copia los timestamps de la plantilla, para garantizar que el Excel de entrega respeta el formato oficial | `check.json`, `reports/check/*.xlsx` |
 | Prefiltro | Limpia detecciones inválidas, excluye fusión/no-dron y descarta ecos de posición fuera de `max_range_m` | `reports/tracks.parquet` |
 | Tracking | Predice con EKF, descarta asociaciones con χ², asigna con Húngaro, actualiza y aplica ciclo de vida; remuestrea a 100 ms | `reports/tracks.parquet` |
-| Evaluación | Calcula GOSPA, RMSE, recall, tracks falsos e ID switches contra GT por iteración | `reports/tracking_metrics.csv` |
+| Evaluación | Calcula GOSPA, RMSE, recall, tracks falsos e ID switches contra GT por iteración | `reports/tracking_metrics.csv` (histórico) y `reports/tracking_diagnostics.csv` (actual) |
 
 ### Dónde mirar cada cosa
 
@@ -53,7 +53,7 @@ Orden: `discover_iterations` → `build_*` (detecciones, ground truth y amigos) 
 | ¿Qué folds hay y sin fuga? | `data/interim/splits.json`, `reports/split_manifest.csv`, `reports/split_folds.csv` |
 | ¿Las plantillas Excel están bien? | `reports/check.json`, `reports/check/*.xlsx` |
 | ¿Dónde están los datos normalizados? | `data/interim/*.parquet`, `data/interim/{test,eval}/*.parquet` |
-| ¿Dónde están los tracks y sus métricas? | `reports/tracks.parquet`, `reports/tracking_metrics.csv` |
+| ¿Dónde están los tracks y sus métricas? | `reports/tracks.parquet`, `reports/tracking_diagnostics.csv` |
 
 ## Consideraciones en la creación de la BBDD interna
 
@@ -208,5 +208,6 @@ La clase y el serial del sensor se usan dentro del tracker para asociar y fusion
 | `reports/null_counts.csv` | nulos por tabla y columna |
 | `reports/check.json`, `reports/check/*.xlsx` | validación de plantillas Excel |
 | `reports/tracks.parquet` | tracks estimados por el tracker EKF, con `track_id` genérico, clase `Unknown` y pistas `sensor_*_hint` |
-| `reports/tracking_metrics.csv` | GOSPA, RMSE, recall, tracks falsos e ID switches por iteración |
+| `reports/tracking_diagnostics.csv` | GOSPA c=50/c=100, RMSE, recall, tracks falsos e ID switches por iteración (actual) |
+| `reports/tracking_metrics.csv` | métricas del evaluador anterior (histórico) |
 | `out/` | solo Excel de entrega |
