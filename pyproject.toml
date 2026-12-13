@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nato-cuas"
+version = "0.1.0"
+description = "Pipeline ETL, tracking y entrega del NATO C-UAS Data Challenge"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy==2.3.5",
+    "pandas==2.3.3",
+    "scipy==1.16.3",
+    "pyarrow==22.0.0",
+    "openpyxl==3.1.5",
+    "pyproj==3.7.2",
+    "PyYAML==6.0.3",
+    "filterpy==2.0.0",
+    "scikit-learn>=1.6.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[tool.setuptools]
+packages = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
