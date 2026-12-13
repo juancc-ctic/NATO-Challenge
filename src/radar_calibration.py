@@ -172,9 +172,10 @@ def apply_radar_calibration_pre(detections: pd.DataFrame, tracker_cfg: Mapping[s
 
 def apply_radar_calibration_post(detections: pd.DataFrame, tracker_cfg: Mapping[str, Any]) -> pd.DataFrame:
     """Paso tras prefiltro y latencia: corrige posiciones por sensor."""
-    calib = _subcfg(tracker_cfg, "radar_calibration")
+    calib = dict(_subcfg(tracker_cfg, "radar_calibration"))
     if not bool(calib.get("enabled", False)):
         return detections
+    calib["_root"] = tracker_cfg.get("_root")
     return apply_corrections(detections, resolve_corrections(calib))
 
 
@@ -193,7 +194,7 @@ def resolve_corrections(calib_cfg: Mapping[str, Any]) -> Mapping[str, Any]:
         return calib_cfg
     resolved = Path(path)
     if not resolved.is_absolute():
-        resolved = ROOT / resolved
+        resolved = Path(str(calib_cfg.get("_root") or ROOT)) / resolved
     loaded = _load_corrections_file(str(resolved))
     merged = dict(calib_cfg)
     for key in ("corrections", "split_group_corrections"):

@@ -173,8 +173,9 @@ def _plausibility(
         # Velocidad entre muestras consecutivas de la rejilla.
         steps = np.linalg.norm(np.diff(positions, axis=0), axis=1)
         speeds = steps / step_s
-        # Si algún salto supera v_max, se descarta el track completo.
-        if float(np.nanmax(speeds)) <= max_speed_mps:
+        finite = np.isfinite(speeds)
+        # Si algún salto válido supera v_max, se descarta el track completo.
+        if not finite.any() or float(np.max(speeds[finite])) <= max_speed_mps:
             keep.append(ordered)
     if not keep:
         return pd.DataFrame(columns=TRACK_COLUMNS)
@@ -222,6 +223,7 @@ def _tube_merge(
                 )
             )
             sigma = sigma[finite]
+            sigma = sigma[np.isfinite(sigma)]
             stats[track_id] = {
                 "times": times,
                 "positions": positions,
@@ -229,7 +231,7 @@ def _tube_merge(
                 "t1": int(times.max()),
                 "duration": (int(times.max()) - int(times.min())) / 1000.0,
                 "hits": int(track["hits"].max()) if "hits" in track else len(track),
-                "sigma": float(np.nanmedian(sigma)) if len(sigma) else float("inf"),
+                "sigma": float(np.median(sigma)) if len(sigma) else float("inf"),
             }
         ids = [track_id for track_id in ids if track_id in stats and len(stats[track_id]["times"]) >= min_points]
         parent = {track_id: track_id for track_id in ids}
@@ -533,7 +535,7 @@ def _small_track_prune(
                 stats[str(track_id)] = {"positions": positions, "contour": 0.0}
                 continue
             steps = np.linalg.norm(np.diff(positions, axis=0), axis=1)
-            contour = float(np.nansum(steps))
+            contour = float(np.sum(steps))
             stats[str(track_id)] = {"positions": positions, "contour": contour}
         big_ids = [
             track_id
@@ -847,7 +849,8 @@ def _track_classifier(
         model_path = by_group[str(groups[0])]
     model_file = Path(model_path)
     if not model_file.is_absolute():
-        model_file = Path(__file__).resolve().parents[1] / model_file
+        root = Path(str(tracker_cfg.get("_root") or Path(__file__).resolve().parents[1]))
+        model_file = root / model_file
     if not model_file.exists():
         return tracks
     model = load_model(model_file)

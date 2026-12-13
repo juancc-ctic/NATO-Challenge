@@ -62,6 +62,8 @@ def _tracker_config(cfg: Any) -> Mapping[str, Any]:
         for key in ("prefilter", "postfilter", "selfreport"):
             if key in cfg.data:
                 tracker_cfg[key] = cfg.data[key]
+        if hasattr(cfg, "root"):
+            tracker_cfg["_root"] = str(cfg.root)
         return tracker_cfg
     return cfg if isinstance(cfg, Mapping) else {}
 
@@ -138,7 +140,10 @@ def update(
     else:
         residual = measurement.z - measurement.H @ track.state
     innovation = measurement.H @ track.covariance @ measurement.H.T + measurement.R
-    gain = track.covariance @ measurement.H.T @ np.linalg.inv(innovation)
+    try:
+        gain = np.linalg.solve(innovation, measurement.H @ track.covariance).T
+    except np.linalg.LinAlgError:
+        gain = track.covariance @ measurement.H.T @ np.linalg.pinv(innovation)
     # Instrumentación (Paso 0): NIS y diversidad de sensores, sin usarlos aún.
     try:
         nis = float(residual.T @ np.linalg.solve(innovation, residual))
