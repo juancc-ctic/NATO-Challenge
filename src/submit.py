@@ -5,9 +5,13 @@ centrada en cada state vector, y rellena la plantilla sin tocar los timestamps.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import math
 import re
+import subprocess
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +42,19 @@ _ALLOWED_SERIALS = (
     "Unknown",
     "Not Applicable",
 )
+
+
+def _finite_altitude(value: Any, minimum: float | None) -> float:
+    """Devuelve una altitud finita; si falta, usa el suelo de entrega o 0."""
+    try:
+        altitude = float(value)
+    except (TypeError, ValueError):
+        altitude = float("nan")
+    if not math.isfinite(altitude):
+        altitude = float(minimum) if minimum is not None else 0.0
+    if minimum is not None:
+        altitude = max(altitude, float(minimum))
+    return altitude
 
 
 def _serial_value(value: Any) -> str:
@@ -140,7 +157,7 @@ def tracks_to_submission(
             "ts_ms": int(track["ts_ms"]),
             "latitude": float(lat),
             "longitude": float(lon),
-            "altitude_m": float(alt) if min_altitude_m is None else max(float(alt), float(min_altitude_m)),
+            "altitude_m": _finite_altitude(alt, min_altitude_m),
             "C_nn": float(cov_out[0, 0]),
             "C_ne": float(cov_out[0, 1]),
             "C_nu": float(cov_out[0, 2]),
@@ -162,7 +179,7 @@ def tracks_to_submission(
     return pd.DataFrame(rows, columns=["ts_ms", *_VALUE_COLUMNS])
 
 
-def write_submission(tracks: pd.DataFrame, template: Path, output: Path) -> None:
+def write_submission(tracks: pd.DataFrame, template: Path, output: Path) -> dict[str, int]:
     """Escribe el Excel de entrega preservando `timestamp` y `unix_timestamp`."""
     if "ts_ms" in tracks.columns:
         timestamps = tracks["ts_ms"].astype("int64")
@@ -193,10 +210,13 @@ def write_submission(tracks: pd.DataFrame, template: Path, output: Path) -> None
     output_sheet = workbook.create_sheet(title=sheet.title)
     output_sheet.append(list(TEMPLATE_COLUMNS))
 
+    template_ts: set[int] = set()
     for row in rows:
         timestamp = row[0] if len(row) > 0 else None
         unix_timestamp = row[1] if len(row) > 1 else None
         ts_ms = parse_iso_to_ms(timestamp)
+        if ts_ms is not None:
+            template_ts.add(int(ts_ms))
         group = by_timestamp.get(ts_ms)
         if group is None or group.empty:
             output_sheet.append(
@@ -213,6 +233,10 @@ def write_submission(tracks: pd.DataFrame, template: Path, output: Path) -> None
 
     workbook.save(output)
     source.close()
+    dropped = tracks[~timestamps.isin(template_ts)]
+    dropped_rows = int(len(dropped))
+    dropped_tracks = int(dropped["track_id"].nunique()) if "track_id" in dropped.columns else 0
+    return {"dropped_rows": dropped_rows, "dropped_tracks": dropped_tracks}
 
 
 def _safe_name(value: str) -> str:
@@ -272,6 +296,53 @@ def _merge_sidecars(
     return merged, status
 
 
+
+def _git_commit(root: Path) -> str:
+    try:
+        return subprocess.check_output(
+            ["git", "-C", str(root), "rev-parse", "HEAD"], text=True, stderr=subprocess.DEVNULL
+        ).strip()
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _write_manifest(cfg: Any, results: list[dict[str, Any]]) -> Path:
+    files = []
+    for item in results:
+        if item.get("status") != "ok" or not item.get("output"):
+            continue
+        path = Path(item["output"])
+        files.append(
+            {
+                "split_group": item["split_group"],
+                "file": path.name,
+                "rows": int(item.get("rows", 0)),
+                "track_rows": int(item.get("track_rows", 0)),
+                "bytes": int(path.stat().st_size),
+                "sha256": _sha256_file(path),
+            }
+        )
+    manifest = {
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "config": str(cfg.path),
+        "config_sha256": _sha256_file(Path(cfg.path)),
+        "git_commit": _git_commit(Path(cfg.root)),
+        "split": str(results[0].get("split")) if results and results[0].get("split") else None,
+        "files": files,
+    }
+    path = cfg.out / "MANIFEST.json"
+    path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return path
+
+
 def run_submission(
     tracks: pd.DataFrame,
     cfg: Any,
@@ -311,19 +382,25 @@ def run_submission(
             name = f"{_safe_name(group)}_{name}"
         used_names.add(name)
         output = cfg.out / f"{name}.xlsx"
-        write_submission(submission, iteration.template_file, output)
+        dropped = write_submission(submission, iteration.template_file, output)
         results.append(
             {
                 "split_group": group,
+                "split": iteration.split,
                 "template": str(iteration.template_file),
                 "output": str(output),
                 "status": "ok",
                 "rows": int(len(submission)),
+                "track_rows": int(submission["track_id"].nunique()) if "track_id" in submission.columns else 0,
+                "dropped_rows": int(dropped.get("dropped_rows", 0)),
+                "dropped_tracks": int(dropped.get("dropped_tracks", 0)),
             }
         )
+    manifest = _write_manifest(cfg, results)
     return {
         "n_iterations": len(results),
         "n_written": sum(1 for item in results if item["status"] == "ok"),
         "stages": stages,
+        "manifest": str(manifest),
         "results": results,
     }
