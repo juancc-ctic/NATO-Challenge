@@ -746,7 +746,14 @@ Flujo paso a paso:
 2. **Asociación.** Para cada track se buscan lecturas del mismo `split_group` a ≤2 s y ≤100 m en horizontal. Las lecturas sin posición (RF OEPS de frecuencia) se asocian solo por tiempo.
 3. **Voto por campo.** Se vota por mayoría el modelo/fabricante, el protocolo, el serial y la banda. El serial solo se vota con lecturas de clase dron (`Fixed Wing UAS` o `Rotary Wing UAS`); la banda puede venir de lecturas RF de clase `Unknown`.
 4. **Empates y huecos.** Si hay empate o el track no tiene ninguna lectura para ese campo, el campo queda en `Unknown`.
-5. **Vocabulario de la plantilla.** Se traduce al vocabulario cerrado de la Tabla C.4 del PDF: modelo/fabricante, protocolo, serial y banda. Un valor fuera de la lista se descarta y queda `Unknown`.
+5. **Vocabulario de la plantilla.** Se traduce al vocabulario cerrado de la Tabla C.4 del PDF; un valor fuera de la lista se descarta y queda `Unknown`.
+
+| Campo | Valores admitidos |
+|---|---|
+| `uav_model/manufacturer` | `DJI Mavic 3`, `DJI Mavic 3 Enterprise`, `MTRC 300R`, `Autel Drone`, `Parrot Anafi`, `FPV`, `FPV Chimera`, `Unknown`, `Not Applicable` |
+| `protocol` | `DJI Ocusyinc`, `Autel Skylink`, `Wifi`, `Video`, `Digital video link type 2`, `DIY Crossfire`, `Unknown`, `Not Applicable` |
+| `serial_number` | `F45TB21BR1AE03FP`, `163DG1700154R3`, `F5FHD233M00DEYG6`, `1ZNBJAB00C00MQ`, `1748FEV2HL7824051124`, `Unknown`, `Not Applicable` |
+| `signal_frequency_band` | `2400 – 2483.5`, `5725 – 5850`, `902 – 928`, `5150 – 5250`, `2200 – 2500`, `Unknown`, `Not Applicable` |
 
 Salida: `reports/metadata.parquet` con `split_group`, `track_id`, `uav_model/manufacturer`, `protocol`, `serial_number` y `signal_frequency_band`. Se escriben los 317 tracks; los que no tienen lecturas quedan en `Unknown`. En la salida actual hay valor en 101 tracks para modelo, 228 para protocolo, 135 para serial y 95 para banda.
 
