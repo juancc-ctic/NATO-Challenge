@@ -160,7 +160,7 @@ python scripts/diagnose_tracking.py  # diagnóstico GOSPA c=50/c=100, cobertura 
 python -m src.cli labels            # data/interim/detection_labels.parquet
 ```
 
-`submit` usa los tracks reales de `reports/tracks.parquet`; no hay datos mock. La clasificación sale del sidecar `reports/classification.parquet` que genera `classify`. Los campos aún no implementados (identidad, modelo, protocolo y banda) salen como `Unknown` hasta que exista su sidecar.
+`submit` usa los tracks reales de `reports/tracks.parquet`; no hay datos mock. La clasificación sale del sidecar `reports/classification.parquet` que genera `classify`; identidad y metadatos salen de `identify` y `metadata`. Si falta un sidecar, sus campos quedan en `Unknown`.
 
 Para entrega usa **solo los 3 de evaluación** y súbelos a la carpeta `Submission` del equipo en el extranet, manteniendo el nombre original:
 
@@ -684,7 +684,7 @@ Probado y revertido: `merge_distance` 15/25/50, `hits_to_confirm` 2/4, `chi2_gat
 - **Hecho**: tests unitarios con `pytest` y CI; `submit` escribe `out/MANIFEST.json` con hash de cada Excel.
 - **Baseline actual**: **68.52** a `c=50` sobre la rejilla completa de `test` (Excel vacío 69.46; config anterior 72.84): calibración radar por sensor (LOIO) + mapa de clutter, tracks cyber/RF por serial, `max_coast_s=2`, prefiltro `drop_class_norm: [Unknown]` + `min_det_conf: 0.9` + `drop_sensor_types: [cyber]` (cyber entra solo por los tracks propios) y postfiltro `tube_merge` + `stitch_fragments` + `small_track_prune` + `altitude`. Recall 0.150, falsos/ts 0.30; bate al vacío en 4/6 iteraciones (no `S3:I3` ni `S3:I1`).
 - **`track_classifier`** desactivado: validado leave-one-out (`scripts/fit_track_classifier_loo.py`) da 68.47 a umbral 0.7 frente a 68.52 sin él; el 67.84 dentro de muestra era optimista.
-- **Clasificación**: integrada como sidecar (`classify`), sin tocar el tracker congelado. Accuracy por track en `test` 0.627 in-sample (sin altitud); la referencia honesta es LOFO 0.909. Pendiente mejorar el recall (>0.75).
+- **Clasificación**: `hint_classifier` LogReg por track (48 features) con LOIO **0.956** en `test`; el `wing_classifier` cinemático queda como legado deshabilitado. Sin altitud baja a ~0.78–0.80. Pendiente validar el salto de dominio en `eval`.
 - **Probado y no adoptado** (ramas `claude/exp-*`): triangulación de bearings (sin efecto), tracker RFS TOMB/P (69.40, casi no emite), emisión por fila/instante LOO (no bate al vacío).
 - **Pendiente**: `S3:I3` (falsos de radar), sondear el leaderboard (ver [TODO](#todo)) y congelar para `eval`. Solo-azimut ya está probado y descartado como mejora; sus actualizaciones siguen generando líneas radiales.
 
@@ -787,7 +787,7 @@ No hay umbrales mínimos para las métricas que debamos superar, pero los siguie
 | Área | Métrica oficial | Peso | Rango típico | Objetivo interno | Baseline actual |
 |---|---|---:|---|---|---|
 | Tracking | GOSPA ($c=50$ m, $p=2$) | 0.4 | 20–100 m | < 50 m | 63.9–74.2 m (media 68.5; vacío 69.5) |
-| Clasificación (ala) | Recall | 0.2 | 0.60–0.90 | > 0.75 | 0.627 (test, in-sample; LOFO 0.909) |
+| Clasificación (ala) | Recall | 0.2 | 0.60–0.90 | > 0.75 | 0.956 (test, LOIO; 90 tracks con GT) |
 | Identificación | Recall | 0.1 | 0.50–0.90 | > 0.70 | 16 F / 2 H en `eval` |
 | Fusión | Acierto de metadatos | 0.3 | 0.50–0.80 | > 0.70 | 101 modelo / 228 protocolo / 135 serial / 95 banda |
 
@@ -854,7 +854,7 @@ Hecho: auditoría, diagnóstico reproducible, README sincronizado, `evaluation.g
 - Añadir RTS como postfiltro opcional; solo reduce localización, no cardinalidad.
 - Ajustar `tube_merge` si se quiere usar: con radios conservadores no cambia GOSPA; con radios grandes puede fusionar drones reales.
 - Congelar `config.yaml`, ejecutar `eval` una vez, generar los 3 Excel y cerrar el README.
-- **Hecho**: clasificación integrada (`classify` → `reports/classification.parquet`), con modelo cinemático persistido y sidecar consumido por `submit`. Queda subir el recall de clasificación por track (>0.75).
+- **Hecho**: clasificación integrada (`classify` → `reports/classification.parquet`). El método primario es `hint_classifier` LogReg (48 features) con LOIO 0.956; el `wing_classifier` cinemático queda como legado deshabilitado y solo actúa en fallback conservador. Sidecar consumido por `submit`.
 - **Hecho**: identificación y metadatos integrados (`identify` → `reports/identification.parquet`, `metadata` → `reports/metadata.parquet`), con sidecars consumidos por `submit`. Identificación: 16 `Friendly`, 2 `Hostile` y 106 `Unknown` en `eval`; en `test` todo `Unknown` por no haber lista de amigos. Metadatos: valor en 101 modelo, 228 protocolo, 135 serial y 95 banda.
 - `det_conf` ya filtra en el prefiltro; queda conectarlo al coste de asociación o al peso de `R`, y `class_conf` al voto de clasificación.
 - Ampliar los tests a un pipeline sintético ETL → track → evaluate y mantener el CI verde.
