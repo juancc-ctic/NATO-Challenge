@@ -703,7 +703,7 @@ El tracker no asigna clase final y deja `classification=Unknown`; solo exporta p
 
 **Modelo:** `LogisticRegression` con `SimpleImputer(median)` + `StandardScaler`, `class_weight=balanced`. Se entrena con tracks de `test` que tienen GT asignado (≥5 puntos GT a ≤50 m) y se valida `Leave-One-Iteration-Out` sobre los 6 `split_group` de `test`. Después se ajusta con todo `test` y se predice `eval`.
 
-**Fallback conservador:** si la confianza del hint es <0.7 y el `wing_classifier` legado tiene confianza ≥0.7, se usa la predicción del wing. Solo afecta a 1 track de los 317 en el baseline actual.
+**Fallback:** deshabilitado. El `wing_classifier` queda solo como legado en el repo; no participa en la clasificación actual.
 
 `run_classification` de `src/classify.py` es el dispatcher: `classification.method: hints` usa este modelo; `classification.method: wing` ejecuta el legado. `src/hint_classifier.py` escribe `reports/classification.parquet` con `split_group`, `track_id`, `classification`, `classification_confidence`, `n_windows`, `p_fw` y `classification_source` (auditoría). `submit` mezcla el sidecar sin cambios.
 

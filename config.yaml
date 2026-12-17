@@ -442,9 +442,9 @@ classification:
   hints:
     model: logreg                 # logreg | extratrees | randomforest
     use_altitude: true            # incluye altitud; eval tiene sesgo, vigilar cobertura
-    # Fallback conservador al wing_classifier cuando el hint es inseguro.
+    # Fallback al wing_classifier deshabilitado: el wing queda solo como legado.
     fallback:
-      enabled: true
+      enabled: false
       min_hint_confidence: 0.7
       min_wing_confidence: 0.7
   # Clasificador cinemático de tipo de ala (legado, deshabilitado).
