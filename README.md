@@ -149,6 +149,7 @@ python -m src.cli track     # tracks EKF en reports/tracks.parquet
 python -m src.cli evaluate  # métricas de tracking en reports/
 python -m src.cli classify  # reports/classification.parquet (tipo de ala por track)
 python -m src.cli identify  # reports/identification.parquet (Friendly/Hostile/Unknown)
+python -m src.cli metadata  # reports/metadata.parquet (modelo/protocolo/serial/banda)
 python -m src.cli submit    # Excel en out/ (9 iteraciones; solo 3 de eval se suben)
 ```
 
@@ -181,7 +182,7 @@ Notas de la plantilla oficial:
 - La `altitude_m` de la entrega es la altura elipsoidal WGS84 (origen ENU + `u`). El radar deja algunos puntos bajo tierra (en `eval`, `Dataset II` llegaba a -26 m, 3 % de sus filas), así que `submission.min_altitude_m: 65` recorta al suelo del sitio (GT mínimo ~64 m). En `test` el efecto en GOSPA es despreciable (68.515 → 68.511 al evaluar el Excel): esos puntos ya no están cerca de ningún GT; un techo de 400 m sí empeora (S4 vuela hasta 448 m).
 - Sin clasificador: `classification`, `identity` y metadatos quedan en `Unknown` y `classification_confidence=0.0`; eso da 0 en el 60 % de la nota que no es tracking. El leaderboard publica el score combinado, así que no esperes ver solo el tracking. Con `classify`, la clasificación deja de ser `Unknown` en los tracks con ventana cinemática suficiente.
 
-`submit` mezcla sidecars opcionales por track si existen en `reports/`: `classification.parquet`, `identification.parquet` y `metadata.parquet`, con claves `split_group` y `track_id`. Si un sidecar no existe o está vacío, deja `Unknown` y continúa; no hay que tocar `classify.py`, `identify.py` ni `metadata.py`. `classify` escribe `classification.parquet` e `identify` escribe `identification.parquet`; `metadata` sigue pendiente. El tracker no aporta clasificación final: deja `classification`/`identity` en `Unknown` y solo exporta pistas de trazabilidad (`sensor_class_hint`, `sensor_serial_hint`), que `submit` no usa. El `track_id` de salida es un UUID5 determinista por track y los seriales se ajustan a los valores admitidos por la plantilla.
+`submit` mezcla sidecars opcionales por track si existen en `reports/`: `classification.parquet`, `identification.parquet` y `metadata.parquet`, con claves `split_group` y `track_id`. Si un sidecar no existe o está vacío, deja `Unknown` y continúa; no hay que tocar `classify.py`, `identify.py` ni `metadata.py`. `classify` escribe `classification.parquet`, `identify` escribe `identification.parquet` y `metadata` escribe `metadata.parquet`. El tracker no aporta clasificación final: deja `classification`/`identity` en `Unknown` y solo exporta pistas de trazabilidad (`sensor_class_hint`, `sensor_serial_hint`), que `submit` no usa. El `track_id` de salida es un UUID5 determinista por track y los seriales se ajustan a los valores admitidos por la plantilla.
 
 Para reconstruir desde cero:
 
@@ -737,7 +738,21 @@ En `eval` hay lista de amigos: 16 tracks `Friendly`, 2 `Hostile` y 106 `Unknown`
 
 ## Metadatos
 
-...
+Los metadatos también son un sidecar por track; no tocan `tracks.parquet`. Se leen las lecturas cyber/RF de `data/interim/detections.parquet`, se asocian a cada track y se votan campo a campo.
+
+Flujo paso a paso:
+
+1. **Lecturas cyber/RF.** Se usan solo detecciones de tipo `cyber` o `rf`, con posición cruda (`raw_n`/`raw_e`) cuando existe.
+2. **Asociación.** Para cada track se buscan lecturas del mismo `split_group` a ≤2 s y ≤100 m en horizontal. Las lecturas sin posición (RF OEPS de frecuencia) se asocian solo por tiempo.
+3. **Voto por campo.** Se vota por mayoría el modelo/fabricante, el protocolo, el serial y la banda. El serial solo se vota con lecturas de clase dron (`Fixed Wing UAS` o `Rotary Wing UAS`); la banda puede venir de lecturas RF de clase `Unknown`.
+4. **Empates y huecos.** Si hay empate o el track no tiene ninguna lectura para ese campo, el campo queda en `Unknown`.
+5. **Vocabulario de la plantilla.** Se traduce al vocabulario cerrado de la Tabla C.4 del PDF: modelo/fabricante, protocolo, serial y banda. Un valor fuera de la lista se descarta y queda `Unknown`.
+
+Salida: `reports/metadata.parquet` con `split_group`, `track_id`, `uav_model/manufacturer`, `protocol`, `serial_number` y `signal_frequency_band`. Se escriben los 317 tracks; los que no tienen lecturas quedan en `Unknown`. En la salida actual hay valor en 101 tracks para modelo, 228 para protocolo, 135 para serial y 95 para banda.
+
+```bash
+python -m src.cli metadata   # escribe reports/metadata.parquet
+```
 
 ## Train / validación
 
@@ -757,8 +772,8 @@ No hay umbrales mínimos para las métricas que debamos superar, pero los siguie
 |---|---|---:|---|---|---|
 | Tracking | GOSPA ($c=50$ m, $p=2$) | 0.4 | 20–100 m | < 50 m | 63.9–74.2 m (media 68.5; vacío 69.5) |
 | Clasificación (ala) | Recall | 0.2 | 0.60–0.90 | > 0.75 | 0.627 (test, in-sample; LOFO 0.909) |
-| Identificación | Recall | 0.1 | 0.50–0.90 | > 0.70 | pendiente |
-| Fusión | Acierto de metadatos | 0.3 | 0.50–0.80 | > 0.70 | pendiente |
+| Identificación | Recall | 0.1 | 0.50–0.90 | > 0.70 | 16 F / 2 H en `eval` |
+| Fusión | Acierto de metadatos | 0.3 | 0.50–0.80 | > 0.70 | 101 modelo / 228 protocolo / 135 serial / 95 banda |
 
 Los valores “típicos” son orientativos y dependen del dataset y del umbral de GOSPA. Los criterios internos se fijan con los folds de `test` y se congelan antes de `eval`.
 
@@ -824,7 +839,7 @@ Hecho: auditoría, diagnóstico reproducible, README sincronizado, `evaluation.g
 - Ajustar `tube_merge` si se quiere usar: con radios conservadores no cambia GOSPA; con radios grandes puede fusionar drones reales.
 - Congelar `config.yaml`, ejecutar `eval` una vez, generar los 3 Excel y cerrar el README.
 - **Hecho**: clasificación integrada (`classify` → `reports/classification.parquet`), con modelo cinemático persistido y sidecar consumido por `submit`. Queda subir el recall de clasificación por track (>0.75).
-- Resolver identificación y metadatos: decidir amigo/enemigo por serial y rellenar la ficha técnica (modelo, protocolo, banda).
+- **Hecho**: identificación y metadatos integrados (`identify` → `reports/identification.parquet`, `metadata` → `reports/metadata.parquet`), con sidecars consumidos por `submit`. Identificación: 16 `Friendly`, 2 `Hostile` y 106 `Unknown` en `eval`; en `test` todo `Unknown` por no haber lista de amigos. Metadatos: valor en 101 modelo, 228 protocolo, 135 serial y 95 banda.
 - `det_conf` ya filtra en el prefiltro; queda conectarlo al coste de asociación o al peso de `R`, y `class_conf` al voto de clasificación.
 - Ampliar los tests a un pipeline sintético ETL → track → evaluate y mantener el CI verde.
 - Crear el documento compartido (p. ej. Drive) con brainstorming de familias de modelos por tarea, incluyendo **prefiltro**, **postfiltro**, **feature engineering**, reglas analíticas, **modelos**, reducción/filtrado, zoo de candidatos, **SOTA** e ideas a mantener/descartar.

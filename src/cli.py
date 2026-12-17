@@ -15,7 +15,9 @@ from src.check import run_check
 from src.config import load_config
 from src.etl import run_etl
 from src.evaluate import run_evaluation
+from src.identify import IdentifyConfig, run_identify
 from src.labels import run_labels
+from src.metadata import run_metadata
 from src.parsing import json_safe
 from src.splits import run_splits
 from src.submit import run_submission
@@ -26,12 +28,43 @@ def _print(payload: dict[str, Any]) -> None:
     print(json.dumps(json_safe(payload), indent=2, ensure_ascii=False))
 
 
+def _run_identify(cfg: Any) -> dict[str, Any]:
+    """Genera el sidecar de identidad con las rutas del proyecto."""
+    sidecar = run_identify(
+        IdentifyConfig(
+            classification_path=cfg.reports / "classification.parquet",
+            tracks_path=cfg.reports / "tracks.parquet",
+            friendly_path=cfg.interim / "friendly_uas.parquet",
+            output_path=cfg.reports / "identification.parquet",
+        )
+    )
+    counts = sidecar["identity"].value_counts().to_dict()
+    return {
+        "output": str(cfg.reports / "identification.parquet"),
+        "tracks": int(len(sidecar)),
+        "identity": {str(key): int(value) for key, value in counts.items()},
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     """Punto de entrada de `python -m src.cli`."""
     parser = argparse.ArgumentParser(prog="python -m src.cli")
     parser.add_argument(
         "command",
-        choices=["check", "inventory", "etl", "splits", "labels", "track", "evaluate", "classify", "submit", "all"],
+        choices=[
+            "check",
+            "inventory",
+            "etl",
+            "splits",
+            "labels",
+            "track",
+            "evaluate",
+            "classify",
+            "identify",
+            "metadata",
+            "submit",
+            "all",
+        ],
     )
     parser.add_argument("--config", default="config.yaml")
     parser.add_argument("--split", choices=["test", "eval"], default=None)
@@ -125,6 +158,14 @@ def main(argv: list[str] | None = None) -> int:
         _print(run_classification(cfg))
         return 0
 
+    if args.command == "identify":
+        _print(_run_identify(cfg))
+        return 0
+
+    if args.command == "metadata":
+        _print(run_metadata(cfg))
+        return 0
+
     if args.command == "submit":
         tracks = pd.read_parquet(cfg.reports / "tracks.parquet")
         result = run_submission(tracks, cfg, split=args.split)
@@ -142,6 +183,8 @@ def main(argv: list[str] | None = None) -> int:
     from src.wing_classifier import run_classification
 
     classification = run_classification(cfg)
+    identification = _run_identify(cfg)
+    metadata = run_metadata(cfg)
     submission = run_submission(tracks, cfg, split=args.split)
     _print(
         {
@@ -171,6 +214,8 @@ def main(argv: list[str] | None = None) -> int:
                 "id_switches": metrics["id_switches"],
             },
             "classification": classification,
+            "identification": identification,
+            "metadata": metadata,
             "submission": {
                 "n_written": submission["n_written"],
                 "stages": submission["stages"],
