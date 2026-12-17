@@ -148,6 +148,7 @@ python -m src.cli check     # valida plantillas Excel
 python -m src.cli track     # tracks EKF en reports/tracks.parquet
 python -m src.cli evaluate  # métricas de tracking en reports/
 python -m src.cli classify  # reports/classification.parquet (tipo de ala por track)
+python -m src.cli identify  # reports/identification.parquet (Friendly/Hostile/Unknown)
 python -m src.cli submit    # Excel en out/ (9 iteraciones; solo 3 de eval se suben)
 ```
 
@@ -180,7 +181,7 @@ Notas de la plantilla oficial:
 - La `altitude_m` de la entrega es la altura elipsoidal WGS84 (origen ENU + `u`). El radar deja algunos puntos bajo tierra (en `eval`, `Dataset II` llegaba a -26 m, 3 % de sus filas), así que `submission.min_altitude_m: 65` recorta al suelo del sitio (GT mínimo ~64 m). En `test` el efecto en GOSPA es despreciable (68.515 → 68.511 al evaluar el Excel): esos puntos ya no están cerca de ningún GT; un techo de 400 m sí empeora (S4 vuela hasta 448 m).
 - Sin clasificador: `classification`, `identity` y metadatos quedan en `Unknown` y `classification_confidence=0.0`; eso da 0 en el 60 % de la nota que no es tracking. El leaderboard publica el score combinado, así que no esperes ver solo el tracking. Con `classify`, la clasificación deja de ser `Unknown` en los tracks con ventana cinemática suficiente.
 
-`submit` mezcla sidecars opcionales por track si existen en `reports/`: `classification.parquet`, `identification.parquet` y `metadata.parquet`, con claves `split_group` y `track_id`. Si un sidecar no existe o está vacío, deja `Unknown` y continúa; no hay que tocar `classify.py`, `identify.py` ni `metadata.py`. `classify` escribe `classification.parquet`; `identification` y `metadata` siguen pendientes. El tracker no aporta clasificación final: deja `classification`/`identity` en `Unknown` y solo exporta pistas de trazabilidad (`sensor_class_hint`, `sensor_serial_hint`), que `submit` no usa. El `track_id` de salida es un UUID5 determinista por track y los seriales se ajustan a los valores admitidos por la plantilla.
+`submit` mezcla sidecars opcionales por track si existen en `reports/`: `classification.parquet`, `identification.parquet` y `metadata.parquet`, con claves `split_group` y `track_id`. Si un sidecar no existe o está vacío, deja `Unknown` y continúa; no hay que tocar `classify.py`, `identify.py` ni `metadata.py`. `classify` escribe `classification.parquet` e `identify` escribe `identification.parquet`; `metadata` sigue pendiente. El tracker no aporta clasificación final: deja `classification`/`identity` en `Unknown` y solo exporta pistas de trazabilidad (`sensor_class_hint`, `sensor_serial_hint`), que `submit` no usa. El `track_id` de salida es un UUID5 determinista por track y los seriales se ajustan a los valores admitidos por la plantilla.
 
 Para reconstruir desde cero:
 
@@ -715,7 +716,24 @@ python -m src.wing_classifier --no-altitude # reporte LOFO solo cinemática
 
 ## Identificación
 
-...
+La identificación es un sidecar por track; no toca `tracks.parquet`. Sale de la clase de ala (`reports/classification.parquet`), de la lista de amigos de cada iteración (`data/interim/friendly_uas.parquet`) y de la pista de serial que el tracker exporta en `sensor_serial_hint` (solo cyber/RF).
+
+Flujo paso a paso:
+
+1. **Solo drones.** Si la clasificación del track no es `Fixed Wing UAS` ni `Rotary Wing UAS`, la identidad queda en `Unknown`; nunca se marca Hostile por un serial de transmisor o de home point.
+2. **Serial del track.** Se leen los seriales cyber/RF que el tracker asoció al track. Se normalizan (mayúsculas, sin espacios ni separadores) y se descartan los que no parecen serial.
+3. **Seriales envueltos.** Un mismo dron puede llegar como `1ZNBJAB00C00MQ` (DroneID) o como `F1ZNBJAB00C00MQ0` / `1581F1ZNBJAB00C00MQ0` (Remote ID con prefijo/sufijo). Se unifican buscando el serial de la lista de amigos dentro del serial reportado, no solo al final.
+4. **Voto.** Se cuentan los seriales normalizados del track. Hace falta un mínimo de 2 lecturas y más del 50 % para el ganador; si hay empate o pocas lecturas, `Unknown`.
+5. **Identidad.** Si el serial ganador está en la lista de amigos de ese `split_group` → `Friendly`; si es un dron y no está → `Hostile`; si no hay serial o no hay lista → `Unknown`.
+6. **Colisiones.** Si dos tracks simultáneos del mismo grupo reclaman el mismo serial, gana el de más votos; si empatan, ambos pasan a `Unknown`.
+
+Salida: `reports/identification.parquet` con `split_group`, `track_id`, `identity` y columnas de auditoría (`serial_resolved`, `serial_votes`, `serial_vote_share`, `identity_reason`). `submit` mezcla solo `identity`.
+
+```bash
+python -m src.cli identify   # escribe reports/identification.parquet
+```
+
+En `eval` hay lista de amigos: 16 tracks `Friendly`, 2 `Hostile` y 106 `Unknown`. En `test` no hay lista de amigos, así que los 193 tracks quedan `Unknown`; no se inventa Hostile.
 
 ## Metadatos
 

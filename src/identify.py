@@ -20,7 +20,7 @@ import pandas as pd
 FRIENDLY_LABEL = "Friendly"
 HOSTILE_LABEL = "Hostile"
 UNKNOWN_LABEL = "Unknown"
-NON_DRONE_CLASS = "Non-drone"
+DRONE_CLASSES = frozenset({"Fixed Wing UAS", "Rotary Wing UAS"})
 
 _SENSOR_COL_CANDIDATES = (
     "sensor_serial_source",
@@ -124,19 +124,13 @@ class IdentifyConfig:
     min_majority_ratio: float = 0.5
     overlap_margin_ms: int = 10_000
     min_suffix_len: int = 10
-    eval_only: bool = True
 
 
-def _load_friendly_by_group(
-    friendly_path: Path,
-    eval_only: bool = True,
-) -> dict[str, set[str]]:
+def _load_friendly_by_group(friendly_path: Path) -> dict[str, set[str]]:
     """Carga `friendly_uas.parquet` y devuelve `{split_group: {serial_norm, ...}}`."""
     df = pd.read_parquet(friendly_path)
     if df.empty:
         return {}
-    if eval_only and "split" in df.columns:
-        df = df[df["split"].astype(str).str.lower() == "eval"]
 
     serial_col = "serial_norm" if "serial_norm" in df.columns else "serial_raw"
     by_group: dict[str, set[str]] = {}
@@ -188,13 +182,13 @@ def _is_valid_track_serial(serial: str, friendly_serials: set[str]) -> bool:
 
 
 def _same_physical_serial(a: str, b: str, min_suffix_len: int = 10) -> bool:
-    """Comprueba igualdad exacta o coincidencia por prefijo/sufijo Remote ID."""
+    """Comprueba igualdad exacta o serial contenido (Remote ID con prefijo/sufijo)."""
     if a == b:
         return True
     shorter, longer = (a, b) if len(a) <= len(b) else (b, a)
     if len(shorter) < min_suffix_len:
         return False
-    return longer.endswith(shorter)
+    return shorter in longer
 
 
 def _canonicalize_serial(
@@ -399,9 +393,9 @@ def identify_tracks(
             "t_end_ms": t_end,
         }
 
-        # 1) Si no es dron, siempre Unknown
-        if cls_label.strip().lower() == NON_DRONE_CLASS.lower():
-            rec["identity_reason"] = "non_drone"
+        # 1) Solo un dron puede ser Friendly/Hostile; el resto queda Unknown
+        if cls_label.strip() not in DRONE_CLASSES:
+            rec["identity_reason"] = "not_drone_class"
             records.append(rec)
             continue
 
@@ -495,7 +489,7 @@ def print_identify_report(
     print("\n=== DESGLOSE POR SPLIT_GROUP ===")
     header = (
         f"{'Split Group':<28} {'Tracks':>6} {'Friend':>7} {'Hostil':>7} "
-        f"{'Unkn':>6} {'NonDrn':>7} {'ListaOK':>7}"
+        f"{'Unkn':>6} {'NoDron':>7} {'ListaOK':>7}"
     )
     print(header)
     print("-" * len(header))
@@ -503,7 +497,7 @@ def print_identify_report(
         n_f = int((grp["identity"] == FRIENDLY_LABEL).sum())
         n_h = int((grp["identity"] == HOSTILE_LABEL).sum())
         n_u = int((grp["identity"] == UNKNOWN_LABEL).sum())
-        n_nd = int((grp["identity_reason"] == "non_drone").sum())
+        n_nd = int((grp["identity_reason"] == "not_drone_class").sum())
         has_list = "sí" if group in friendly_by_group else "no"
         print(
             f"{str(group)[:28]:<28} {len(grp):>6d} {n_f:>7d} {n_h:>7d} "
@@ -530,7 +524,7 @@ def print_identify_report(
 def run_identify(cfg: IdentifyConfig) -> pd.DataFrame:
     cls_df = pd.read_parquet(cfg.classification_path)
     tracks_df = pd.read_parquet(cfg.tracks_path)
-    friendly_by_group = _load_friendly_by_group(cfg.friendly_path, eval_only=cfg.eval_only)
+    friendly_by_group = _load_friendly_by_group(cfg.friendly_path)
 
     out_df, stats = identify_tracks(cls_df, tracks_df, friendly_by_group, cfg)
     cfg.output_path.parent.mkdir(parents=True, exist_ok=True)
