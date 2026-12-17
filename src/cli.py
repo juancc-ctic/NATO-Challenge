@@ -12,6 +12,7 @@ from typing import Any
 import pandas as pd
 
 from src.check import run_check
+from src.classify import run_classification
 from src.config import load_config
 from src.etl import run_etl
 from src.evaluate import run_evaluation
@@ -153,8 +154,6 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "classify":
-        from src.wing_classifier import run_classification
-
         _print(run_classification(cfg))
         return 0
 
@@ -180,8 +179,6 @@ def main(argv: list[str] | None = None) -> int:
     tracks = run_tracker(result.detections, cfg)
     tracks.to_parquet(cfg.reports / "tracks.parquet", index=False)
     metrics = run_evaluation(tracks, result.ground_truth, cfg)
-    from src.wing_classifier import run_classification
-
     classification = run_classification(cfg)
     identification = _run_identify(cfg)
     metadata = run_metadata(cfg)

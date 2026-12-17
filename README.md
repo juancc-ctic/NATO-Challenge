@@ -690,29 +690,38 @@ Probado y revertido: `merge_distance` 15/25/50, `hits_to_confirm` 2/4, `chi2_gat
 
 ## Clasificación (tipo de ala)
 
-El tracker no asigna clase final y deja `classification=Unknown`; solo exporta `sensor_class_hint` para trazabilidad. La salida genérica y el contrato del sidecar `reports/classification.parquet` están en [Salida de tracks](#salida-de-tracks). `src/classify.py` solo normaliza la clase del sensor para asociación/fusión interna.
+El tracker no asigna clase final y deja `classification=Unknown`; solo exporta pistas de trazabilidad (`sensor_class_hint` y `sensor_serial_hint`). La salida genérica y el contrato del sidecar `reports/classification.parquet` están en [Salida de tracks](#salida-de-tracks).
 
-**Alcance implementado**: un clasificador cinemático **binario de tipo de ala**: `Fixed Wing UAS` vs `Rotary Wing UAS`. No cubre el resto del vocabulario de la plantilla: no detecta `UAS Transmitter`, `Non-drone`, modelo, fabricante ni identidad. Por eso la columna `classification` del Excel solo toma `Fixed Wing UAS`, `Rotary Wing UAS` o `Unknown` (este último para tracks sin ventana suficiente o sin tramo aéreo). El nombre `wing_classifier` refleja ese alcance, no una clasificación completa.
+**Método actual: `hint_classifier` (LogisticRegression tabular).** Sustituye como primario al antiguo `wing_classifier` cinemático, que queda en el repo como legado deshabilitado (`classification.wing.enabled: false`).
 
-**Qué hace el código** (`src/wing_classifier.py`):
+**Features (48):**
 
-- `build_window_dataset`: agrupa `ground_truth.parquet` por `flight_id`, descarta vuelos en tierra/cortos y etiqueta cada vuelo con `model_types`.
-- `filter_and_trim_airborne` + `extract_windows_for_flight`: recorta tierra, remuestrea a 1 Hz, suaviza con Savitzky-Golay y calcula features en ventanas de 30 s.
-- Features: velocidad horizontal (p10/p50/p95, CV, hover, slow), vertical y ángulo de ascenso, aceleración, curvatura, radio de giro, yaw rate, consistencia de giro, rectitud y, opcionalmente, altitud.
-- `train_final_model`: regresión logística con `RobustScaler` y pesos balanceados por vuelo; se guarda en `models/wing_classifier.joblib`.
-- `extract_track_windows` + `predict_track_classes`: aplica el mismo cálculo a cada `(split_group, track_id)` de `reports/tracks.parquet` y agrega `p_fw` por track.
-- `run_classification`: entrena, guarda el modelo, predice y escribe el sidecar; no toca `tracks.parquet`.
+- 10 estadísticas resumen del track: duración, filas, velocidad (media/p95/máx), altitud (media/std/mín/máx) y `vz` medio.
+- 22 medias por track de las features de ventana de 30 s del `wing_classifier`: velocidad, hover, ascenso, aceleración, curvatura, giro, rectitud y altitud.
+- 5 fracciones de `sensor_class_hint`: `Fixed Wing UAS`, `Rotary Wing UAS`, `Unknown`, `UAS Transmitter` y `Non-drone`.
+- 11 flags de `sensor_serial_hint`: prefijos `F45T`, `163D`, `F5FH`, `1ZNB`, `1748`, `1581`, `PKYI`, `8VDN`, `KXW5`, `PMXI` y `has_serial`.
 
-`src/wing_classifier.py` se entrena con todos los vuelos de `test` de `ground_truth.parquet` y se valida `leave-one-flight-out`: accuracy 0.909, balanced accuracy 0.940, macro-F1 0.889 y ROC-AUC 0.980 en 33 vuelos; a nivel de ventana de 30 s, 0.863/0.856/0.852/0.900 en 633 ventanas. Sin altitud (default, más robusto para `eval`, donde la altitud está sesgada): 0.879/0.878/0.847/0.935 a nivel de vuelo.
+**Modelo:** `LogisticRegression` con `SimpleImputer(median)` + `StandardScaler`, `class_weight=balanced`. Se entrena con tracks de `test` que tienen GT asignado (≥5 puntos GT a ≤50 m) y se valida `Leave-One-Iteration-Out` sobre los 6 `split_group` de `test`. Después se ajusta con todo `test` y se predice `eval`.
 
-`classify` entrena el modelo final, lo guarda en `models/wing_classifier.joblib`, extrae las mismas ventanas cinemáticas de 30 s por `(split_group, track_id)` desde `(n,e,u,ts_ms)` y escribe `reports/classification.parquet` con `split_group`, `track_id`, `classification`, `classification_confidence` (y `n_windows`/`p_fw` para auditar). Los tracks sin tramo aéreo suficiente (<12 s o <5 puntos) quedan en `Unknown`/0.0. `submit` mezcla el sidecar sin cambios.
+**Fallback conservador:** si la confianza del hint es <0.7 y el `wing_classifier` legado tiene confianza ≥0.7, se usa la predicción del wing. Solo afecta a 1 track de los 317 en el baseline actual.
 
-En `test`, comparando con el GT a ≤50 m: 67 tracks con verdad, accuracy 0.627 in-sample (recall Fixed 0.595, Rotary 0.667) sin altitud; con altitud sube a 0.716 pero no se usa por el sesgo de `eval`. La referencia honesta es LOFO a nivel de vuelo (0.909); el 0.627 no sirve para comparar modelos. El modelo está integrado y entrega clase de ala, pero el recall aún queda por debajo del objetivo (>0.75) y no hay clases fuera de ala fija/rotatoria.
+`run_classification` de `src/classify.py` es el dispatcher: `classification.method: hints` usa este modelo; `classification.method: wing` ejecuta el legado. `src/hint_classifier.py` escribe `reports/classification.parquet` con `split_group`, `track_id`, `classification`, `classification_confidence`, `n_windows`, `p_fw` y `classification_source` (auditoría). `submit` mezcla el sidecar sin cambios.
+
+Resultados LOIO en los 90 tracks de `test` con GT asignado: **95.6 %** de acierto de ala (86/90), frente al **54.4 %** del `wing_classifier` en los mismos tracks. Sin altitud baja a ~78–80 %. En `eval` el hint classifier rellena 70 tracks que el wing dejaba en `Unknown` y coincide en el 74.1 % de los 54 donde el wing opina; sin GT no se puede medir acierto.
 
 ```bash
-python -m src.cli classify                  # entrena y escribe reports/classification.parquet
-python -m src.wing_classifier              # reporte LOFO con altitud
-python -m src.wing_classifier --no-altitude # reporte LOFO solo cinemática
+python -m src.cli classify   # hint_classifier → reports/classification.parquet
+python -m src.cli submit     # Excel con classification + identification + metadata
+```
+
+El `wing_classifier` legado sigue disponible para comparar o revertir:
+
+```bash
+# config.yaml
+classification:
+  method: wing
+  wing:
+    enabled: true
 ```
 
 ## Identificación

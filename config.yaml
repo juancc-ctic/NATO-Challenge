@@ -424,6 +424,8 @@ selfreport:
 # Pesos y umbrales para clasificar por voto de sensores.
 # `sensor_weights` sigue siendo placeholder; el sidecar usa el bloque `wing`.
 classification:
+  # Método primario: hints (LogReg tabular) | wing (legado cinemático).
+  method: hints
   sensor_weights:
     cyber: 1.5
     rf: 1.2
@@ -436,9 +438,18 @@ classification:
   min_total_weight: 0.5
   # Tiempo mínimo para cambiar de clase.
   hysteresis_s: 5.0
-  # Clasificador cinemático de tipo de ala → reports/classification.parquet.
+  # Clasificador tabular por pistas del tracker + media de features del wing.
+  hints:
+    model: logreg                 # logreg | extratrees | randomforest
+    use_altitude: true            # incluye altitud; eval tiene sesgo, vigilar cobertura
+    # Fallback conservador al wing_classifier cuando el hint es inseguro.
+    fallback:
+      enabled: true
+      min_hint_confidence: 0.7
+      min_wing_confidence: 0.7
+  # Clasificador cinemático de tipo de ala (legado, deshabilitado).
   wing:
-    enabled: true
+    enabled: false
     model_path: models/wing_classifier.joblib
     # Reentrenar con ground_truth (solo test) en cada `classify`.
     retrain: true

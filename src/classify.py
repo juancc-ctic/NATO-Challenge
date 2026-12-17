@@ -88,3 +88,17 @@ def map_class(class_raw: str, class_path: list[str], class_top: str) -> tuple[st
     if any(token in top for token in AIR_VEHICLE_TOKENS):
         return "Unknown", True, False, False
     return "Unknown", False, False, False
+
+
+def run_classification(cfg: Any) -> dict[str, Any]:
+    """Ejecuta el clasificador configurado: `hints` (primario) o `wing` (legado)."""
+    method = str((cfg.data.get("classification") or {}).get("method", "hints"))
+    if method == "wing":
+        from src.wing_classifier import run_wing_classification
+
+        return run_wing_classification(cfg)
+    if method != "hints":
+        raise ValueError(f"Método de clasificación no soportado: {method}")
+    from src.hint_classifier import run_hint_classification
+
+    return run_hint_classification(cfg)
