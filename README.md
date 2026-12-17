@@ -707,14 +707,14 @@ El tracker no asigna clase final y deja `classification=Unknown`; solo exporta p
 
 `run_classification` de `src/classify.py` es el dispatcher: `classification.method: hints` usa este modelo; `classification.method: wing` ejecuta el legado. `src/hint_classifier.py` escribe `reports/classification.parquet` con `split_group`, `track_id`, `classification`, `classification_confidence`, `n_windows`, `p_fw` y `classification_source` (auditoría). `submit` mezcla el sidecar sin cambios.
 
-Resultados LOIO en los 90 tracks de `test` con GT asignado: **95.6 %** de acierto de ala (86/90), frente al **54.4 %** del `wing_classifier` en los mismos tracks. Sin altitud baja a ~78–80 %. En `eval` el hint classifier rellena 70 tracks que el wing dejaba en `Unknown` y coincide en el 74.1 % de los 54 donde el wing opina; sin GT no se puede medir acierto.
+Resultados LOIO en los 90 tracks de `test` con GT asignado: **95.6 %** de acierto de ala (86/90), frente al **54.4 %** del `wing_classifier` en los mismos tracks. Con LOFO por vuelo (21 grupos) sube a **96.7 %**: el modelo no depende del grupo. Sin altitud baja a ~78–80 %. En `eval` el hint classifier rellena 70 tracks que el wing dejaba en `Unknown` y coincide en el 74.1 % de los 54 donde el wing opina; sin GT no se puede medir acierto.
 
 ```bash
 python -m src.cli classify   # hint_classifier → reports/classification.parquet
 python -m src.cli submit     # Excel con classification + identification + metadata
 ```
 
-El `wing_classifier` legado sigue disponible para comparar o revertir:
+El `wing_classifier` legado sigue disponible para comparar o revertir; se probó con `retrain: false` y arranca sin tocar `models/wing_classifier.joblib`:
 
 ```bash
 # config.yaml
