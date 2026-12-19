@@ -15,8 +15,11 @@ import numpy as np
 import pandas as pd
 
 from src.associate import assignment, build_cost_matrix, gating
-from src.geometry import measurement_model, measurement_residual, sigma_az_deg
+from src.geometry import Measurement, measurement_model, measurement_residual, sigma_az_deg
 from src.motion import motion_model
+from src import imm as imm_filter
+from src import jpda as jpda_filter
+from src import mht as mht_filter
 from src.postfilter import postprocess_tracks
 from src.prefilter import preprocess_detections
 from src.radar_calibration import apply_radar_calibration_post, apply_radar_calibration_pre
@@ -50,6 +53,10 @@ class Track:
     score: float = 0.0
     sensor_types: set[str] = field(default_factory=set)
     nis_ema: float = 1.0
+    imm_states: np.ndarray | None = None
+    imm_covariances: np.ndarray | None = None
+    imm_probs: np.ndarray | None = None
+    hypotheses: list | None = None
 
 
 def _tracker_config(cfg: Any) -> Mapping[str, Any]:
@@ -119,6 +126,32 @@ def predict(track: Track, dt: float, tracker_cfg: Mapping[str, Any]) -> None:
     asociación.
     """
     method = str(_subcfg(tracker_cfg, "motion").get("model", "constant_velocity"))
+    if method == "mht" and track.hypotheses is not None:
+        track.hypotheses = mht_filter.predict(track.hypotheses, dt, tracker_cfg)
+        best = mht_filter.best(track.hypotheses)
+        track.state = best.state
+        track.covariance = best.covariance
+        return
+    if method == "imm" and track.imm_states is not None:
+        states, covariances, probabilities = imm_filter.predict(
+            track.imm_states,
+            track.imm_covariances,
+            track.imm_probs,
+            dt,
+            tracker_cfg,
+        )
+        track.imm_states = states
+        track.imm_covariances = covariances
+        track.imm_probs = probabilities
+        track.state = np.einsum("i,ij->j", probabilities, states)
+        combined = np.zeros_like(covariances[0])
+        for index, probability in enumerate(probabilities):
+            delta = states[index] - track.state
+            combined += probability * (
+                covariances[index] + np.outer(delta, delta)
+            )
+        track.covariance = combined
+        return
     F, Q = motion_model(dt, method=method, cfg=tracker_cfg)
     track.state = F @ track.state
     track.covariance = F @ track.covariance @ F.T + Q
@@ -135,6 +168,29 @@ def update(
     Pertenece a actualización del EKF: calcula innovación, ganancia de Kalman y
     covarianza con la forma de Joseph.
     """
+    method = str(_subcfg(tracker_cfg, "motion").get("model", "constant_velocity"))
+    if method == "imm" and track.imm_states is not None:
+        states, covariances, probabilities, combined_state, combined_covariance = imm_filter.update(
+            track.imm_states,
+            track.imm_covariances,
+            track.imm_probs,
+            measurement,
+            tracker_cfg,
+        )
+        track.imm_states = states
+        track.imm_covariances = covariances
+        track.imm_probs = probabilities
+        track.state = combined_state
+        track.covariance = combined_covariance
+        if measurement.kind == "position" or track.bearing_only:
+            track.last_update_ms = int(now_ms)
+        if getattr(measurement, "kind", "position") == "position":
+            track.bearing_only = False
+        if measurement.class_norm is not None and _known(measurement.class_norm):
+            track.class_norm = measurement.class_norm
+        if measurement.serial_norm is not None:
+            track.serial_norm = measurement.serial_norm
+        return
     if measurement.kind == "bearing":
         residual = measurement_residual(measurement)
     else:
@@ -217,7 +273,7 @@ def initialize_track(
         _initialize_reported_velocity(
             state, covariance, detection, state_dim, measurement_cfg
         )
-    return Track(
+    track = Track(
         track_id=track_id,
         split_group=split_group,
         state=state,
@@ -234,6 +290,15 @@ def initialize_track(
         initiated_by_drone=_is_true(detection.get("class_is_drone")),
         bearing_only=not has_position,
     )
+    method = str(_subcfg(tracker_cfg, "motion").get("model", "constant_velocity"))
+    if method == "imm":
+        q_values, _ = imm_filter.model_parameters(tracker_cfg)
+        track.imm_states = np.tile(state, (len(q_values), 1))
+        track.imm_covariances = np.tile(covariance, (len(q_values), 1, 1))
+        track.imm_probs = np.full(len(q_values), 1.0 / len(q_values))
+    if method == "mht":
+        track.hypotheses = mht_filter.initialize(state, covariance, int(now_ms))
+    return track
 
 
 def _initialize_bearing_state(
@@ -591,11 +656,25 @@ def manage_tracks(
     max_tentative_misses = int(lifecycle_cfg.get("max_tentative_misses", 2))
     merge_distance_m = float(lifecycle_cfg.get("merge_distance_m", 50.0))
     for track in tracks:
-        if track.track_id in updated_ids:
-            track.hits += 1
-            track.misses = 0
+        if track.hypotheses is not None:
+            best_hypothesis = mht_filter.best(track.hypotheses)
+            track.state = best_hypothesis.state
+            track.covariance = best_hypothesis.covariance
+            track.hits = best_hypothesis.hits
+            track.misses = best_hypothesis.misses
+            track.last_update_ms = best_hypothesis.last_update_ms
+            updated = best_hypothesis.misses == 0
             track.age += 1
-            track.score += 1.0
+        else:
+            updated = track.track_id in updated_ids
+            if updated:
+                track.hits += 1
+                track.misses = 0
+            else:
+                track.misses += 1
+            track.age += 1
+            track.score += 1.0 if updated else -1.0
+        if updated:
             threshold = (
                 hits_to_confirm
                 if track.initiated_by_drone
@@ -613,9 +692,6 @@ def manage_tracks(
             if track.status in {"tentative", "coast"} and track.hits >= threshold:
                 track.status = "confirmed"
         else:
-            track.misses += 1
-            track.age += 1
-            track.score -= 1.0
             if track.status == "confirmed":
                 track.status = "coast"
             if now_ms - track.last_update_ms > max_coast_ms:
@@ -796,29 +872,72 @@ def run_tracker(detections: pd.DataFrame, cfg: Any) -> pd.DataFrame:
                         records,
                         cfg=tracker_cfg,
                     )
-                    # Húngaro: asignación uno-a-uno entre tracks y detecciones.
+                    # JPDA: actualización combinada; Húngaro solo para iniciar.
                     result = assignment(
                         cost,
                         valid,
-                        method=assignment_method,
+                        method="hungarian",
                         cfg=tracker_cfg,
                     )
-                    # Actualiza los tracks que han recibido detección.
-                    for track_index, detection_index in result.pairs:
-                        measurement = measurement_fn(
-                            records[detection_index],
-                            tracks[track_index].state,
-                        )
-                        if measurement is None:
-                            continue
-                        update(
-                            tracks[track_index],
-                            measurement,
-                            int(timestamp),
-                            tracker_cfg,
-                        )
-                        if measurement.kind == "position" or tracks[track_index].bearing_only:
-                            updated_ids.add(tracks[track_index].track_id)
+                    if assignment_method == "jpda":
+                        for track_index, track in enumerate(tracks):
+                            if track.bearing_only:
+                                continue
+                            indices = np.where(valid[track_index])[0]
+                            combined = jpda_filter.combine(
+                                track.state,
+                                track.covariance,
+                                records,
+                                indices,
+                                measurement_fn,
+                                tracker_cfg,
+                            )
+                            if combined is None:
+                                continue
+                            update(
+                                track,
+                                combined,
+                                int(timestamp),
+                                tracker_cfg,
+                            )
+                            updated_ids.add(track.track_id)
+                    elif assignment_method == "mht":
+                        for track_index, track in enumerate(tracks):
+                            if track.hypotheses is None:
+                                continue
+                            indices = np.where(valid[track_index])[0]
+                            track.hypotheses = mht_filter.update(
+                                track.hypotheses,
+                                records,
+                                indices,
+                                measurement_fn,
+                                tracker_cfg,
+                                int(timestamp),
+                            )
+                            best = mht_filter.best(track.hypotheses)
+                            track.state = best.state
+                            track.covariance = best.covariance
+                            track.hits = best.hits
+                            track.misses = best.misses
+                            track.last_update_ms = best.last_update_ms
+                            updated_ids.add(track.track_id)
+                    else:
+                        # Actualiza los tracks que han recibido detección.
+                        for track_index, detection_index in result.pairs:
+                            measurement = measurement_fn(
+                                records[detection_index],
+                                tracks[track_index].state,
+                            )
+                            if measurement is None:
+                                continue
+                            update(
+                                tracks[track_index],
+                                measurement,
+                                int(timestamp),
+                                tracker_cfg,
+                            )
+                            if measurement.kind == "position" or tracks[track_index].bearing_only:
+                                updated_ids.add(tracks[track_index].track_id)
                     # Las detecciones libres pasan al ciclo de vida.
                     for detection_index in result.unassigned_detections:
                         unassigned.append(records[detection_index])

@@ -179,7 +179,7 @@ Los otros 6 ficheros de `out/` son de `test` y **no se suben**: son solo para pr
 Notas de la plantilla oficial:
 
 - El `unix_timestamp` de las plantillas viene en **segundos**, no en ms como dice el README del concurso. Se copia tal cual porque la regla es no modificarlo; la clave fiable es `timestamp` ISO 8601.
-- La `altitude_m` de la entrega es la altura elipsoidal WGS84 (origen ENU + `u`). El radar deja algunos puntos bajo tierra (en `eval`, `Dataset II` llegaba a -26 m, 3 % de sus filas), así que `submission.min_altitude_m: 65` recorta al suelo del sitio (GT mínimo ~64 m). En `test` el efecto en GOSPA es despreciable (68.515 → 68.511 al evaluar el Excel): esos puntos ya no están cerca de ningún GT; un techo de 400 m sí empeora (S4 vuela hasta 448 m).
+- La `altitude_m` de la entrega es la altura elipsoidal WGS84 (origen ENU + `u`). El radar deja algunos puntos bajo tierra (en `eval`, `Dataset II` llegaba a -26 m, 3 % de sus filas), así que `submission.min_altitude_m: 65` recorta al suelo del sitio (GT mínimo ~64 m). En `test` el efecto en GOSPA es despreciable: esos puntos ya no están cerca de ningún GT; un techo de 400 m sí empeora (S4 vuela hasta 448 m).
 - Sin clasificador: `classification`, `identity` y metadatos quedan en `Unknown` y `classification_confidence=0.0`; eso da 0 en el 60 % de la nota que no es tracking. El leaderboard publica el score combinado, así que no esperes ver solo el tracking. Con `classify`, la clasificación deja de ser `Unknown` en los tracks con ventana cinemática suficiente.
 
 `submit` mezcla sidecars opcionales por track si existen en `reports/`: `classification.parquet`, `identification.parquet` y `metadata.parquet`, con claves `split_group` y `track_id`. Si un sidecar no existe o está vacío, deja `Unknown` y continúa; no hay que tocar `classify.py`, `identify.py` ni `metadata.py`. `classify` escribe `classification.parquet`, `identify` escribe `identification.parquet` y `metadata` escribe `metadata.parquet`. El tracker no aporta clasificación final: deja `classification`/`identity` en `Unknown` y solo exporta pistas de trazabilidad (`sensor_class_hint`, `sensor_serial_hint`), que `submit` no usa. El `track_id` de salida es un UUID5 determinista por track y los seriales se ajustan a los valores admitidos por la plantilla.
@@ -566,15 +566,15 @@ La métrica principal interna es **`GOSPA(c=50 m, p=2)`**. Con `c=50`, cada GT n
 
 | Grupo | GOSPA c=50 | Excel vacío c=50 | GOSPA c=100 | Recall c=50 | Falsos/ts c=50 | ID switches |
 |---|---:|---:|---:|---:|---:|---:|
-| S1:I1 | 63.9 | 67.5 | 123.0 | 0.224 | 0.21 | 12 |
-| S2:I2 | 65.3 | 70.1 | 126.9 | 0.216 | 0.21 | 31 |
-| S3:I1 | 74.2 | 73.8 | 146.4 | 0.081 | 0.34 | 28 |
-| S3:I2 | 70.1 | 71.1 | 132.8 | 0.178 | 0.34 | 26 |
-| S3:I3 | 64.1 | 58.9 | 125.1 | 0.098 | 0.60 | 8 |
-| S4:I4 | 73.5 | 75.3 | 144.3 | 0.103 | 0.09 | 7 |
-| **Media** | **68.5** | **69.5** | **133.1** | **0.150** | **0.30** | 112 |
+| S1:I1 | 64.8 | 67.5 | 125.8 | 0.182 | 0.21 | 9 |
+| S2:I2 | 64.1 | 70.1 | 126.4 | 0.191 | 0.04 | 26 |
+| S3:I1 | 73.8 | 73.8 | 146.1 | 0.072 | 0.28 | 29 |
+| S3:I2 | 69.8 | 71.1 | 132.8 | 0.167 | 0.27 | 27 |
+| S3:I3 | 62.8 | 58.9 | 122.9 | 0.083 | 0.45 | 6 |
+| S4:I4 | 73.6 | 75.3 | 145.0 | 0.089 | 0.07 | 8 |
+| **Media** | **68.2** | **69.5** | **133.2** | **0.131** | **0.22** | 105 |
 
-Bate al vacío en 4/6 iteraciones. La config anterior (sin calibración radar ni cyber/RF, `max_coast_s=3`, `track_classifier` 0.3) daba 72.84, peor que el vacío.
+Bate al vacío en 5/6 iteraciones (no `S3:I3`). La config anterior (sin calibración radar ni cyber/RF, `max_coast_s=3`, `track_classifier` 0.3) daba 72.84, peor que el vacío.
 
 La descomposición completa (RMSE, GT/ts, tracks/ts, missed/ts, false/ts) está en `reports/tracking_diagnostics.csv`; no se repite aquí.
 
@@ -682,8 +682,8 @@ Probado y revertido: `merge_distance` 15/25/50, `hits_to_confirm` 2/4, `chi2_gat
 
 - **Hecho**: diagnóstico reproducible, dedup natural, filtro de velocidad >90 m/s, `status` en rejilla, calibración de movimiento/gating, no emitir `tentative`, `max_coast_s` e iniciación multisensor temporal. Prefiltro configurable por clase, sensor, confianza y altitud.
 - **Hecho**: tests unitarios con `pytest` y CI; `submit` escribe `out/MANIFEST.json` con hash de cada Excel.
-- **Baseline actual**: **68.52** a `c=50` sobre la rejilla completa de `test` (Excel vacío 69.46; config anterior 72.84): calibración radar por sensor (LOIO) + mapa de clutter, tracks cyber/RF por serial, `max_coast_s=2`, prefiltro `drop_class_norm: [Unknown]` + `min_det_conf: 0.9` + `drop_sensor_types: [cyber]` (cyber entra solo por los tracks propios) y postfiltro `tube_merge` + `stitch_fragments` + `small_track_prune` + `altitude`. Recall 0.150, falsos/ts 0.30; bate al vacío en 4/6 iteraciones (no `S3:I3` ni `S3:I1`).
-- **`track_classifier`** desactivado: validado leave-one-out (`scripts/fit_track_classifier_loo.py`) da 68.47 a umbral 0.7 frente a 68.52 sin él; el 67.84 dentro de muestra era optimista.
+- **Baseline actual**: **68.16** a `c=50` sobre la rejilla completa de `test` (Excel vacío 69.46; config anterior 72.84): calibración radar por sensor (LOIO) + mapa de clutter, tracks cyber/RF por serial, `max_coast_s=2`, prefiltro `drop_class_norm: [Unknown]` + `min_det_conf: 0.9` + `drop_sensor_types: [cyber]` (cyber entra solo por los tracks propios) y postfiltro `tube_merge` + `stitch_fragments` + `small_track_prune` + `altitude` con los parámetros del barrido por coordenadas (ver `docs/experiments/POSTFILTER_GRID.md`). Recall 0.131, falsos/ts 0.22; bate al vacío en 5/6 iteraciones (no `S3:I3`).
+- **`track_classifier`** desactivado: validado leave-one-out (`scripts/fit_track_classifier_loo.py`) da 68.47 a umbral 0.7 frente a 68.52 de la config anterior sin él; el 67.84 dentro de muestra era optimista.
 - **Clasificación**: `hint_classifier` LogReg por track (48 features) con LOIO **0.956** en `test`; el `wing_classifier` cinemático queda como legado deshabilitado. Sin altitud baja a ~0.78–0.80. Pendiente validar el salto de dominio en `eval`.
 - **Probado y no adoptado** (ramas `claude/exp-*`): triangulación de bearings (sin efecto), tracker RFS TOMB/P (69.40, casi no emite), emisión por fila/instante LOO (no bate al vacío).
 - **Pendiente**: `S3:I3` (falsos de radar), sondear el leaderboard (ver [TODO](#todo)) y congelar para `eval`. Solo-azimut ya está probado y descartado como mejora; sus actualizaciones siguen generando líneas radiales.
@@ -786,7 +786,7 @@ No hay umbrales mínimos para las métricas que debamos superar, pero los siguie
 
 | Área | Métrica oficial | Peso | Rango típico | Objetivo interno | Baseline actual |
 |---|---|---:|---|---|---|
-| Tracking | GOSPA ($c=50$ m, $p=2$) | 0.4 | 20–100 m | < 50 m | 63.9–74.2 m (media 68.5; vacío 69.5) |
+| Tracking | GOSPA ($c=50$ m, $p=2$) | 0.4 | 20–100 m | < 50 m | 62.8–73.8 m (media 68.2; vacío 69.5) |
 | Clasificación (ala) | Recall | 0.2 | 0.60–0.90 | > 0.75 | 0.956 (test, LOIO; 90 tracks con GT) |
 | Identificación | Recall | 0.1 | 0.50–0.90 | > 0.70 | 16 F / 2 H en `eval` |
 | Fusión | Acierto de metadatos | 0.3 | 0.50–0.80 | > 0.70 | 101 modelo / 228 protocolo / 135 serial / 95 banda |
@@ -832,13 +832,13 @@ Criterio: un default se acepta si sale de una medida del dataset, de una cota f�
 - **Prefiltro**: activo en el baseline; quita `Unknown`, `cyber` (que entra solo por los tracks propios) y detecciones con `det_conf<0.9`. El resto de filtros queda disponible pero desactivado.
 - **Scores de sensor**: `det_conf` y `class_conf` no son fiables por detección; el tipo de sensor y la clase normalizada sí discriminan.
 
-La calibración de `σ` usa `test` (único GT) y no se ajusta con GOSPA; sin prefiltro cuesta 87.76 frente a 83.78 del baseline anterior, aceptado por robustez. Con la config actual el baseline es 68.52 (rejilla completa). Con datos o sensores nuevos hay que recalibrar.
+La calibración de `σ` usa `test` (único GT) y no se ajusta con GOSPA; sin prefiltro cuesta 87.76 frente a 83.78 del baseline anterior, aceptado por robustez. Con la config actual el baseline es 68.16 (rejilla completa). Con datos o sensores nuevos hay que recalibrar.
 
 ## TODO
 
 Hecho: auditoría, diagnóstico reproducible, README sincronizado, `evaluation.gospa_c_m=50`, dedup natural, filtro de velocidad, `status` en la rejilla, calibración de movimiento/gating, ciclo de vida, iniciación multisensor, tests unitarios y CI. Pendiente:
 
-- **Sondear el leaderboard como oráculo de la métrica.** La documentación oficial solo dice "GOSPA" (peso 0.4), sin `c`, `p`, rejilla ni cómo pasa a nota, y con 68.5 frente a 69.5 del vacío en `test` no se explica que otros equipos estén cerca del máximo. Como se puede subir varias veces y cuenta la mejor nota por dataset, se suben ficheros de sondeo y se lee la respuesta. Ya generados en `out/` (no versionado): `1_config_actual/`, `2_solo_cyber_rf/` (solo tracks autorreportados por serial, sin EKF: `prefilter.keep_sensor_ids: [NONE]`) y `3_vacio/` (además `selfreport.enabled: false`); en `test` dan 68.52, 69.05 y 69.46. Se sube un fichero cada vez, esperando a que pase a su carpeta con fecha. Para aislar la métrica, los tres sobre el mismo dataset, mejor `Dataset II` (`scenario_2_iteration_1.xlsx`), donde más difieren (7 619, 1 144 y 0 filas con track). Lectura: si el vacío no saca ~0, la nota no castiga los GT perdidos; si solo cyber/RF gana, premia la precisión de lo emitido y conviene entregar pocas filas muy fiables; si gana la actual, seguir por cobertura.
+- **Sondear el leaderboard como oráculo de la métrica.** La documentación oficial solo dice "GOSPA" (peso 0.4), sin `c`, `p`, rejilla ni cómo pasa a nota, y con 68.2 frente a 69.5 del vacío en `test` no se explica que otros equipos estén cerca del máximo. Como se puede subir varias veces y cuenta la mejor nota por dataset, se suben ficheros de sondeo y se lee la respuesta. Ya generados en `out/` (no versionado): `1_config_actual/`, `2_solo_cyber_rf/` (solo tracks autorreportados por serial, sin EKF: `prefilter.keep_sensor_ids: [NONE]`) y `3_vacio/` (además `selfreport.enabled: false`); en `test` dan 68.52, 69.05 y 69.46. Se sube un fichero cada vez, esperando a que pase a su carpeta con fecha. Para aislar la métrica, los tres sobre el mismo dataset, mejor `Dataset II` (`scenario_2_iteration_1.xlsx`), donde más difieren (7 619, 1 144 y 0 filas con track). Lectura: si el vacío no saca ~0, la nota no castiga los GT perdidos; si solo cyber/RF gana, premia la precisión de lo emitido y conviene entregar pocas filas muy fiables; si gana la actual, seguir por cobertura.
 - Reducir los tracks fantasma largos de radar con clase dron (domina `S3:I3`); quitar sensores no ayuda (barrido de sensores), toca confirmación/asociación.
 - **Hecho**: `stitch_fragments` activo en el postfiltro, después de `tube_merge` y tras descartar `tentative`. IDs 83→63 con GOSPA igual; la figura de `test:S4:I4` muestra 4 IDs→1. Evidencia en `reports/fragmentation_experiments/stitch_fragments.csv`.
 - **Hecho**: `altitude` baja (mediana `|u| < 15 m`) y `small_track_prune` (contorno `<500 m` sin vecino grande a `≤100 m`) activos. Juntos bajan el GOSPA de 78.22 a 77.19; IDs 54→40. Figuras en `assets/altitude_low.png` y `assets/small_track_prune.png`.

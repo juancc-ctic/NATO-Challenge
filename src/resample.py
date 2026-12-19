@@ -40,6 +40,9 @@ def resample_tracks(
         grouped[(str(row["split_group"]), str(row["track_id"]))].append(row)
     output: list[dict[str, Any]] = []
     method = str(_subcfg(tracker_cfg, "motion").get("model", "constant_velocity"))
+    # Entre snapshots se propaga el estado combinado con CV; IMM solo mezcla.
+    if method in {"imm", "mht"}:
+        method = "constant_velocity"
     for (split_group, track_id), rows in grouped.items():
         ordered = sorted(rows, key=lambda row: int(row["ts_ms"]))
         times = np.asarray([int(row["ts_ms"]) for row in ordered], dtype=np.int64)
