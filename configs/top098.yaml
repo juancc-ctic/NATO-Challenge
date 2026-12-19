@@ -1,0 +1,402 @@
+project:
+  name: nato-cuas
+  timezone: UTC
+  raw:
+    test: data/raw/test
+    eval: data/raw/eval
+  interim: data/interim
+  reports: reports
+  out: out/sondeo/2_top098
+  root: ..
+etl:
+  deduplicate: true
+  deduplicate_key:
+  - split_group
+  - sensor_id
+  - ts_ms
+  - n
+  - e
+  - u
+  - az_deg
+  - el_deg
+  - class_norm
+  - serial_norm
+  keep_non_drone: true
+  write_csv_copy: false
+  parquet_compression: zstd
+  default_sigma_m:
+    radar:
+      n: 35.0
+      e: 35.0
+      u: 65.0
+    cyber:
+      n: 25.0
+      e: 25.0
+      u: 30.0
+    fusion:
+      n: 21.0
+      e: 21.0
+      u: 18.0
+    other:
+      n: 6.0
+      e: 6.0
+      u: 2.0
+  sigma_cap_is_missing: true
+  sigma_floor_m: 0.5
+  sigma_cap_m: 5000.0
+  enu:
+    origin_mode: median_sensor_location
+    fallback_origin:
+      lat: 51.52
+      lon: 5.86
+      alt_m: 0.0
+  max_plausible_speed_mps: 90.0
+  position_capable_sensor_types:
+  - radar
+  - cyber
+  - fusion
+  - other
+  bearing_only_sensor_types:
+  - rf
+  - acoustic
+  - camera
+  test_only_sensor_types:
+  - fusion
+  frequency_bands_mhz:
+  - name: 433 MHz
+    min: 400
+    max: 470
+  - name: 868 MHz
+    min: 850
+    max: 930
+  - name: 915 MHz
+    min: 900
+    max: 960
+  - name: 1.2 GHz
+    min: 1100
+    max: 1300
+  - name: 2.4 GHz
+    min: 2300
+    max: 2500
+  - name: 5.8 GHz
+    min: 5000
+    max: 6000
+splits:
+  policy: group_by_iteration
+  dev_split: test
+  holdout_split: eval
+  leave_one_iteration_out: true
+  random_state: 42
+prefilter:
+  method: range
+  max_range_m: 8000.0
+  drop_fusion: false
+  drop_non_drone: true
+  drop_class_norm:
+  - Unknown
+  drop_class_norm_by_sensor: {}
+  drop_sensor_types:
+  - cyber
+  - acoustic
+  - camera
+  keep_sensor_types: []
+  min_det_conf: null
+  min_class_conf: null
+  min_det_conf_by_sensor: {}
+  max_det_conf_by_sensor: {}
+  max_alt_m: 1000.0
+  min_alt_m: 50.0
+tracker:
+  state_dim: 3
+  use_altitude: true
+  output_tentative: false
+  motion:
+    model: constant_velocity
+    process_noise_mps2: 8.0
+    process_noise_model: cwna
+    process_noise_mps2_u: 1.0
+    max_dt_s: 10.0
+    imm:
+      process_noise_mps2:
+      - 1.0
+      - 8.0
+      transition:
+      - - 0.95
+        - 0.05
+      - - 0.05
+        - 0.95
+    mht:
+      pd: 0.9
+      clutter: 1.0
+      max_hypotheses: 10
+  measurement:
+    use_elevation: false
+    sigma_az_deg:
+      rf: 10.0
+      acoustic: 3.5
+      camera: 0.6
+    initial_velocity_sigma_mps: 10.0
+    initial_velocity_from_report: true
+    initial_velocity_sigma_floor_mps: 10.0
+    initial_velocity_max_mps: 40.0
+    initial_altitude_sigma_m: 100.0
+  latency:
+    enabled: true
+    sensor_offsets_ms:
+      Charlie_UXYJ: -3500
+      Echo_UXYJ: -3500
+    split_group_sensor_offsets_ms: {}
+  radar_calibration:
+    enabled: true
+    apply:
+    - horizontal
+    - vertical
+    - sigma
+    sigma_scale: 0.5
+    corrections_file: reports/radar_calibration/corrections.yaml
+    corrections: {}
+    split_group_corrections: {}
+    clutter_map:
+      enabled: true
+      sensor_types:
+      - radar
+      sensor_ids: []
+      cell_m: 25.0
+      time_bin_s: 10.0
+      min_occupancy: 0.2
+      min_bins: 3
+      neighbours: false
+  gating:
+    method: chi2
+    confidence: 0.999
+    chi2_gate: 100.0
+    chi2_gate_bearing: 10.8
+    bearing_information_gate: false
+    bearing_information_k: 1.0
+    gate_distance_m: 600.0
+  association:
+    method: hungarian
+    cost_class_weight: 4.0
+    cost_serial_weight: 2.0
+    cost_bearing_penalty: 0.0
+    jpda_clutter: 1.0
+    invalid_cost: 1.0e12
+  existence:
+    enabled: true
+    delete_hit_rate: 0.6
+    delete_min_age: 10
+    delete_statuses:
+    - tentative
+    - coast
+    confirm_radar_only: false
+    radar_only_hits_to_confirm: 8
+  lifecycle:
+    hits_to_confirm: 3
+    hits_to_confirm_unknown: 8
+    max_coast_s: 3.0
+    max_tentative_misses: 3
+    merge_distance_m: 200.0
+    initiate_from_drone_only: false
+    initiation_min_sensors: 1
+    initiation_blocked_sensor_ids: []
+    initiation_window_s: 0.5
+    initiation_distance_m: 60.0
+    initiate_from_bearing: false
+    bearing_init_min_bearings: 3
+    bearing_init_window_s: 2.0
+    bearing_init_angle_deg: 10.0
+    bearing_init_range_m: 1000.0
+    bearing_init_range_sigma_m: 1000.0
+    bearing_init_altitude_m: 50.0
+  geometry:
+    enabled: true
+    selection: greedy_logdet
+    rank_tolerance: 1.0e-09
+postfilter:
+  methods:
+  - tube_merge
+  - moving_average
+  - plausibility
+  - stitch_fragments
+  - small_track_prune
+  - altitude
+  - top_k
+  - track_classifier
+  smooth_window: 9
+  max_gap_ms: 2000
+  max_speed_mps: 90.0
+  tube_merge:
+    radius_m: 100.0
+    min_overlap_ratio: 0.8
+    min_time_overlap_s: 2.0
+    min_points: 5
+    keep: lower_sigma
+  shape_merge:
+    min_time_overlap_s: 2.0
+    min_points: 8
+    resample_points: 24
+    max_distance_m: 200.0
+    procrustes_max_rms_m: 25.0
+    dtw_max_cost_m: 30.0
+    dtw_band: 6
+    gft_neighbors: 6
+    gft_max_distance: 0.35
+    keep: longest
+  small_track_prune:
+    min_contour_m: 250.0
+    neighbor_min_contour_m: 1000.0
+    neighbor_radius_m: 100.0
+    min_points: 2
+  altitude:
+    max_median_alt_m: 300.0
+    max_abs_alt_m: null
+    min_median_alt_m: 50.0
+  track_classifier:
+    enabled: true
+    model_path: models/track_classifier_integration.json
+    threshold: 0.8
+    model_path_by_split_group:
+      test:S1:I1: models/track_classifier_loo/test_S1_I1.json
+      test:S2:I2: models/track_classifier_loo/test_S2_I2.json
+      test:S3:I1: models/track_classifier_loo/test_S3_I1.json
+      test:S3:I2: models/track_classifier_loo/test_S3_I2.json
+      test:S3:I3: models/track_classifier_loo/test_S3_I3.json
+      test:S4:I4: models/track_classifier_loo/test_S4_I4.json
+  rescue_short:
+    radius_m: 50.0
+    min_overlap_ratio: 0.5
+    long_min_points: 10
+    short_max_points: 10
+    min_points: 1
+  stitch_global:
+    max_gap_s: 60.0
+    max_jump_m: 500.0
+    max_predicted_jump_m: 50.0
+    max_mean_speed_mps: 30.0
+    min_points: 2
+    use_velocity_prediction: true
+    require_same_class: true
+    max_heading_diff_deg: 60.0
+    max_speed_diff_mps: 10.0
+    min_velocity_speed_mps: 1.0
+  stitch_fragments:
+    max_gap_s: 120.0
+    max_jump_m: 1000.0
+    max_predicted_jump_m: 200.0
+    max_mean_speed_mps: 30.0
+    min_points: 2
+    use_velocity_prediction: true
+    require_same_class: true
+    require_same_serial: false
+    one_to_one: false
+    ambiguity_ratio: 0.8
+    max_heading_diff_deg: 30.0
+    max_speed_diff_mps: 5.0
+    min_velocity_speed_mps: 1.0
+    keep: earliest
+  top_k:
+    enabled: true
+    k: 1
+    min_prob: 0.5
+selfreport:
+  enabled: true
+  sensor_types:
+  - cyber
+  - rf
+  classes:
+  - Rotary Wing UAS
+  require_serial: true
+  exclude_sensor_ids: []
+  latency_ms_by_type:
+    cyber: -1000
+    rf: 0
+  altitude_mode_by_sensor_code:
+    STUG: agl
+    CEQX: msl
+  site_ground_alt_m: 73.0
+  default_agl_m: 30.0
+  altitude_fill_s: 30.0
+  stale_s: 3.0
+  max_speed_mps: 45.0
+  max_gap_s: 5.0
+  coast_s: 1.0
+  lead_s: 0.0
+  min_points: 2
+  smooth_points: 1
+  sigma_m: 20.0
+  absorb_radius_m: 50.0
+  absorb_track_ratio: 0.5
+classification:
+  method: hints
+  sensor_weights:
+    cyber: 1.5
+    rf: 1.2
+    radar: 1.0
+    camera: 0.9
+    acoustic: 0.7
+    fusion: 0.8
+    other: 0.8
+  min_total_weight: 0.5
+  hysteresis_s: 5.0
+  hints:
+    model: logreg
+    use_altitude: true
+    fallback:
+      enabled: false
+      min_hint_confidence: 0.7
+      min_wing_confidence: 0.7
+  wing:
+    enabled: false
+    model_path: models/wing_classifier.joblib
+    retrain: true
+    use_altitude: false
+    threshold: 0.5
+    aggregate: mean
+    window_sec: 30.0
+    stride_sec: 30.0
+    min_window_sec: 12.0
+    resample_dt: 1.0
+    max_gap_sec: 10.0
+    model_name: logreg
+    logreg_c: 0.5
+labels:
+  time_tolerance_s: 1.0
+  gate_m:
+    radar: 100.0
+    fusion: 100.0
+    cyber: 150.0
+    other: 150.0
+    rf: 300.0
+  gate_deg:
+    camera: 4.0
+    acoustic: 10.0
+    rf: 10.0
+  max_range_m: 20000.0
+  offset_scan_s: 5.0
+  vote_min_hits: 5
+  vote_min_purity: 0.7
+  static_gt:
+    max_height_m: 10.0
+    max_extent_m: 60.0
+  model_types:
+    heidrun: Fixed Wing
+    vector: Fixed Wing
+    rq: Fixed Wing
+    fpv: Rotary Wing (FPV)
+    skyranger: Rotary Wing
+    dji: Rotary Wing
+    mavic: Rotary Wing
+    matrice: Rotary Wing
+    autel: Rotary Wing
+    anafi: Rotary Wing
+    skydio: Rotary Wing
+evaluation:
+  gospa_c_m: 50.0
+  gospa_p: 2.0
+  gospa_c_reference_m: 100.0
+  match_distance_m: 50.0
+submission:
+  grid_ms: 100
+  min_altitude_m: 65.0
+  empty_value: Unknown
+  not_applicable: Not applicable

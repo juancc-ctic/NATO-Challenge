@@ -838,10 +838,26 @@ La calibración de `σ` usa `test` (único GT) y no se ajusta con GOSPA; sin pre
 
 Hecho: auditoría, diagnóstico reproducible, README sincronizado, `evaluation.gospa_c_m=50`, dedup natural, filtro de velocidad, `status` en la rejilla, calibración de movimiento/gating, ciclo de vida, iniciación multisensor, tests unitarios y CI. Pendiente:
 
-- **Sondear el leaderboard como oráculo de la métrica.** La documentación oficial solo dice "GOSPA" (peso 0.4), sin `c`, `p`, rejilla ni cómo pasa a nota, y con 68.2 frente a 69.5 del vacío en `test` no se explica que otros equipos estén cerca del máximo. Como se puede subir varias veces y cuenta la mejor nota por dataset, se suben ficheros de sondeo y se lee la respuesta. Ya generados en `out/` (no versionado): `1_config_actual/`, `2_solo_cyber_rf/` (solo tracks autorreportados por serial, sin EKF: `prefilter.keep_sensor_ids: [NONE]`) y `3_vacio/` (además `selfreport.enabled: false`); en `test` dan 68.16, 69.05 y 69.46 (el de cyber/RF, de la config anterior). Se sube un fichero cada vez, esperando a que pase a su carpeta con fecha. Para aislar la métrica, los tres sobre el mismo dataset, mejor `Dataset II` (`scenario_2_iteration_1.xlsx`), donde más difieren (7 619, 1 144 y 0 filas con track). Lectura: si el vacío no saca ~0, la nota no castiga los GT perdidos; si solo cyber/RF gana, premia la precisión de lo emitido y conviene entregar pocas filas muy fiables; si gana la actual, seguir por cobertura.
+### Sondeo del leaderboard (temporal)
+
+Objetivo: saber si la métrica oficial premia precisión o recall; el GOSPA interno
+no lo puede decidir. Tres Excel ya generados en `out/sondeo/` (no versionado):
+
+| Carpeta | Config | Qué prueba |
+|---|---|---|
+| `1_vacio/` | sin tracks | suelo oficial |
+| `2_top098/` | radar+fusion+other+rf, top-k k=1, classifier 0.8 | si premia precisión |
+| `3_top016/` | radar+acústico, mejor c50 interno | si premia recall |
+
+Se sube uno cada vez, se espera a que pase a su carpeta con fecha y se compara.
+Lectura: si el vacío no saca ~0, la nota no castiga los GT perdidos; si gana
+`2_top098`, premia la precisión de lo emitido; si gana `3_top016`, premia la
+cobertura. Es el siguiente paso más barato y decisivo: el techo interno con las
+detecciones actuales es 59.1 (pista) / 49.9 (clasificador perfecto) y no llega a 30
+sin más cobertura. `eval` no tiene `fusion` y tiene ~4× `cyber` que `test`.
 - Reducir los tracks fantasma largos de radar con clase dron (domina `S3:I3`); quitar sensores no ayuda (barrido de sensores), toca confirmación/asociación.
 - **Hecho**: `stitch_fragments` activo en el postfiltro, después de `tube_merge` y tras descartar `tentative`. IDs 83→63 con GOSPA igual; la figura de `test:S4:I4` muestra 4 IDs→1. Evidencia en `reports/fragmentation_experiments/stitch_fragments.csv`.
-- **Hecho**: `altitude` baja (mediana `|u| < 15 m`) y `small_track_prune` (contorno `<500 m` sin vecino grande a `≤100 m`) activos. Juntos bajan el GOSPA de 78.22 a 77.19; IDs 54→40. Figuras en `assets/altitude_low.png` y `assets/small_track_prune.png`.
+- **Hecho**: `altitude` baja (mediana `|u| < 50 m`) y `small_track_prune` (contorno `<1000 m` sin vecino grande a `≤50 m`) activos. Con el barrido por coordenadas el baseline baja de 68.52 a 68.16; el detalle histórico (78.22→77.19, IDs 54→40) está en `docs/experiments/POSTFILTER_GRID.md`. Figuras en `assets/altitude_low.png` y `assets/small_track_prune.png`.
 - **Hecho**: stitch con `max_predicted_jump_m=50`: si la predicción cae a ≤50 m y hay velocidad fiable, se ignora el salto bruto. Une `S4:I4` (`id_4`/`id_10`) sin abrir la puerta a saltos lejanos; GOSPA igual, IDs 52→51.
 - **Idea abierta, no prioritaria**: pool de tracks perdidos. En vez de matar el track al superar `max_coast_s`, mantenerlo en un pool temporal y reasociarlo si reaparece. Convence menos que `stitch_fragments` porque añade estado, latencia de decisión y riesgo de reasociaciones falsas.
 - **Idea abierta, no prioritaria**: firma de forma del track 3D para merge/stitch (Fourier, GFT sobre grafo de muestras o de tracks). Prueba rápida: AUC ≈0.60 same-GT vs distinto-GT, insuficiente como gate; solo como tie-breaker blando y tras Procrustes/DTW.
